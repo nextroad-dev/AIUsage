@@ -1,4 +1,4 @@
-import { forecastExhaustion } from '@/core/forecast';
+import { forecastExhaustion, type ExhaustionForecast } from '@/core/forecast';
 import type { UsageSnapshot } from '@/core/types';
 import type { Repos } from '@/db/repos';
 import { getPrices } from '@/data/prices';
@@ -24,7 +24,8 @@ export async function loadViews(repos: Repos, now: Date): Promise<AccountView[]>
         health: legacy ? null : await repos.health.get(account.id),
         source: legacy ? ('legacy' as const) : ('auto' as const),
         price: prices[account.id],
-        forecasts: legacy || !snapshot ? undefined : await forecasts(repos, snapshot, now),
+        favorite: await repos.settings.getJson<boolean>(`favorite:${account.id}`, false),
+        forecasts: legacy || !snapshot ? undefined : await forecasts(repos, snapshot),
       };
     }),
   );
@@ -33,14 +34,14 @@ export async function loadViews(repos: Repos, now: Date): Promise<AccountView[]>
 async function forecasts(
   repos: Repos,
   snapshot: UsageSnapshot,
-  now: Date,
-): Promise<Record<string, number>> {
+): Promise<Record<string, ExhaustionForecast>> {
   const samples = await repos.snapshots.cycleSamples(snapshot.accountId, snapshot.meters);
-  const out: Record<string, number> = {};
+  const out: Record<string, ExhaustionForecast> = {};
+  const observedAt = Date.parse(snapshot.fetchedAt);
   for (const m of snapshot.meters) {
     const key = `${m.id}${m.scope.type === 'model' ? `:${m.scope.name}` : ''}`;
-    const at = forecastExhaustion(m, samples[key] ?? [], now.getTime());
-    if (at !== undefined) out[key] = at;
+    const forecast = forecastExhaustion(m, samples[key] ?? [], observedAt);
+    if (forecast) out[key] = forecast;
   }
   return out;
 }

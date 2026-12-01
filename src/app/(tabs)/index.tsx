@@ -9,13 +9,20 @@ import { ScreenHeader } from '@/components/screen-header';
 import { ThemedText } from '@/components/themed-text';
 import { Spacing } from '@/constants/theme';
 import { formatAgo, formatAmount, formatDate } from '@/core/format';
-import { lastUpdated, nextRenewal, orderViews, subscriptionTotals } from '@/data/summary';
+import {
+  deriveStatus,
+  lastUpdated,
+  nextRenewal,
+  orderViews,
+  subscriptionTotals,
+} from '@/data/summary';
 import { useAccountViews, useNow, useRefreshAll, useServices } from '@/data/hooks';
 import { useTheme } from '@/hooks/use-theme';
 import { useT } from '@/i18n';
 import { AccountCard } from '@/ui/account-card';
 import { AccountCardSkeleton } from '@/ui/account-card-skeleton';
-import { Button } from '@/ui/controls';
+import { Button, Segmented } from '@/ui/controls';
+import { usedFraction } from '@/core/meter-utils';
 import { HeaderButton } from '@/ui/header-button';
 import { RefreshButton } from '@/ui/refresh-button';
 import { summarizeCycle, type RefreshSummary } from '@/data/refresh-summary';
@@ -37,6 +44,7 @@ export default function OverviewScreen() {
   const views = useAccountViews();
   const refresh = useRefreshAll();
   const update = useUpdateNotice();
+  const [filter, setFilter] = useState<'all' | 'favorites' | 'attention'>('all');
   const [notice, setNotice] = useState<RefreshSummary>();
   // only a pull shows the pull spinner; the refresh on open and the header button have their own
   const [pulling, setPulling] = useState(false);
@@ -73,6 +81,19 @@ export default function OverviewScreen() {
 
   // a stable order: problems first, then the user's order (not by usage, so cards don't jump)
   const list = orderViews(views.data ?? []);
+  const filtered = list.filter((v) => {
+    if (filter === 'favorites') return v.favorite;
+    if (filter === 'attention') {
+      const status = deriveStatus(v);
+      return (
+        ['error', 'authExpired', 'unsupported', 'stale'].includes(status.kind) ||
+        (status.lastSuccessAt !== undefined &&
+          now.getTime() - status.lastSuccessAt > 6 * 60 * 60 * 1000) ||
+        (v.snapshot?.meters ?? []).some((m) => (usedFraction(m) ?? 0) >= 0.8)
+      );
+    }
+    return true;
+  });
   const updatedAt = lastUpdated(list);
   const totals = Object.entries(subscriptionTotals(list));
   const renewal = nextRenewal(list, now);
@@ -154,9 +175,27 @@ export default function OverviewScreen() {
       ) : null}
 
       {list.length > 0 ? (
+        <Segmented
+          label={t('Filter accounts')}
+          options={[
+            { value: 'all', label: t('All') },
+            { value: 'favorites', label: t('Favorites') },
+            { value: 'attention', label: t('Needs attention') },
+          ]}
+          value={filter}
+          onChange={setFilter}
+        />
+      ) : null}
+      {list.length > 0 && filtered.length === 0 ? (
+        <ThemedText type="small" themeColor="textSecondary">
+          {t('No accounts in this view.')}
+        </ThemedText>
+      ) : null}
+
+      {filtered.length > 0 ? (
         <Band style={{ gap: Spacing.four }} layout={layoutShift}>
           {/* cards rise in one after another, and slide when the risk order changes */}
-          {list.map((v, i) => (
+          {filtered.map((v, i) => (
             <Animated.View
               key={v.account.id}
               entering={enterItem(i)}

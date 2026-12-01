@@ -14,6 +14,10 @@ export function matchProviders(
   const q = fold(query);
   if (!q) return list;
   return list.filter(
-    (p) => fold(p.name).includes(q) || fold(displayName(p)).includes(q) || fold(p.id).includes(q),
+    (p) =>
+      fold(p.name).includes(q) ||
+      fold(displayName(p)).includes(q) ||
+      fold(p.id).includes(q) ||
+      !!p.aliases?.some((alias) => fold(alias).includes(q)),
   );
 }

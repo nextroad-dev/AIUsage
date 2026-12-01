@@ -1,5 +1,6 @@
+import { withAccountLock } from '@/authkit/account-lock';
 import type { CredentialStore } from '@/authkit/secure';
-import type { Credential } from '@/core/types';
+import type { AuthMethod, Credential, UsageSnapshot } from '@/core/types';
 import type { Account, Repos } from '@/db/repos';
 import { supportsCredential } from '@/providers/registry';
 
@@ -25,10 +26,56 @@ export class AccountService {
     }
   }
 
+  async replaceCredential(
+    accountId: string,
+    method: AuthMethod,
+    credential: Credential,
+    snapshot: UsageSnapshot,
+  ): Promise<void> {
+    await withAccountLock(accountId, async () => {
+      const account = await this.repos.accounts.get(accountId);
+      if (
+        !account ||
+        account.manual ||
+        !supportsCredential(account.providerId, method, credential)
+      ) {
+        throw new Error('Unsupported account or credential.');
+      }
+      const previous = await this.creds.load(accountId);
+      if (
+        previous?.type === 'oauth' &&
+        credential.type === 'oauth' &&
+        previous.accountId &&
+        credential.accountId &&
+        previous.accountId !== credential.accountId
+      ) {
+        throw new Error('The signed-in account does not match.');
+      }
+      try {
+        await this.creds.save(accountId, credential);
+        await this.repos.accounts.setAuthMethod(accountId, method);
+      } catch (error) {
+        if (previous) await this.creds.save(accountId, previous);
+        else await this.creds.remove(accountId);
+        await this.repos.accounts.setAuthMethod(accountId, account.authMethod);
+        throw error;
+      }
+      // The credentials and account metadata are committed. A cache write can be retried by refresh.
+      try {
+        await this.repos.snapshots.save({ ...snapshot, accountId });
+        await this.repos.health.recordSuccess(accountId, Date.now());
+      } catch {
+        // A later refresh will update the cached usage and health.
+      }
+    });
+  }
+
   /** "Sign out and delete credentials": removes secrets and all stored data for the account. */
   async remove(accountId: string): Promise<void> {
-    await this.creds.remove(accountId);
-    await this.repos.accounts.remove(accountId);
+    await withAccountLock(accountId, async () => {
+      await this.creds.remove(accountId);
+      await this.repos.accounts.remove(accountId);
+    });
   }
 
   /**

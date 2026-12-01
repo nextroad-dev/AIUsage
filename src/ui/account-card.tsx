@@ -3,7 +3,7 @@ import { StyleSheet, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
 import { Spacing } from '@/constants/theme';
-import { formatPlan } from '@/core/format';
+import { formatAgo, formatPlan } from '@/core/format';
 import { visibleMeters } from '@/core/meter-utils';
 import { deriveStatus, type AccountView } from '@/data/summary';
 import { useT } from '@/i18n';
@@ -95,6 +95,15 @@ export function AccountCard({
                   : t('No usage data.')}
           </ThemedText>
         )}
+        {status.lastSuccessAt &&
+        (status.kind === 'stale' ||
+          status.kind === 'error' ||
+          status.kind === 'authExpired' ||
+          now.getTime() - status.lastSuccessAt > 6 * 60 * 60 * 1000) ? (
+          <ThemedText type="small" themeColor="textSecondary">
+            {t('Updated {ago}', { ago: formatAgo(status.lastSuccessAt, now.getTime(), t) })}
+          </ThemedText>
+        ) : null}
         {footer}
       </View>
     </PressableScale>

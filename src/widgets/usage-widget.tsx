@@ -75,7 +75,7 @@ const UsageWidget = (props: UsageWidgetProps, environment: WidgetEnvironment) =>
             foregroundStyle({ type: 'hierarchical', style: 'secondary' }),
           ]}
         >
-          {props.emptyText}
+          {props.emptyText || 'Open AI Usage to view your usage.'}
         </Text>
       </VStack>
     );

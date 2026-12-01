@@ -10,6 +10,8 @@ describe('provider search', () => {
   });
 
   it('matches names and ids, ignoring case, spaces and punctuation', () => {
+    expect(names('OpenAI')).toEqual(['ChatGPT / Codex', 'OpenAI Open Platform']);
+    expect(names('ChatGPT Plus')).toEqual(['ChatGPT / Codex']);
     expect(names('cline')).toEqual(['Cline / ClinePass']);
     expect(names('clinepass')).toEqual(['Cline / ClinePass']);
     expect(names('OPEN router')).toEqual(['OpenRouter']);

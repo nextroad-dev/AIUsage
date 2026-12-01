@@ -1,3 +1,4 @@
+import { withAccountLock } from '@/authkit/account-lock';
 import type { CredentialManager } from '@/authkit/refresh';
 import { canRefresh } from '@/core/backoff';
 import { manualSnapshot } from '@/core/manual';
@@ -29,6 +30,14 @@ export async function refreshAccount(
   deps: RefreshDeps,
   accountId: string,
   opts: { force?: boolean } = {},
+): Promise<RefreshOutcome> {
+  return withAccountLock(accountId, () => refreshAccountLocked(deps, accountId, opts));
+}
+
+async function refreshAccountLocked(
+  deps: RefreshDeps,
+  accountId: string,
+  opts: { force?: boolean },
 ): Promise<RefreshOutcome> {
   const { repos, now } = deps;
   const account = await repos.accounts.get(accountId);

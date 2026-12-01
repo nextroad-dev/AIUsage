@@ -93,6 +93,8 @@ export function useAccountActions() {
     return out;
   };
   return {
+    setFavorite: (id: string, favorite: boolean) =>
+      run(() => services!.repos.settings.setJson(`favorite:${id}`, favorite)),
     rename: (id: string, label: string) => run(() => services!.repos.accounts.rename(id, label)),
     remove: (id: string) =>
       run(async () => {

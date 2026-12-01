@@ -16,14 +16,26 @@ describe('forecastExhaustion', () => {
   it('projects from the window start when the window length is known', () => {
     // 5-hour window, 2h in, 60% used -> 30%/h -> the last 40% takes 80 minutes, before the reset
     const at = forecastExhaustion(meter('session', 60, 3), [], NOW);
-    expect(Math.abs(at! - (NOW + (80 / 60) * H))).toBeLessThan(1000);
+    expect(at).toEqual({ kind: 'possible' });
   });
 
   it('uses recorded samples of the current cycle for windows of unknown length', () => {
     const points = [{ at: NOW - 2 * H, used: 0.2 }];
     // 20% -> 60% in 2h -> 20%/h -> 2h left, reset in 10h
     const at = forecastExhaustion(meter('custom', 60, 10), points, NOW);
-    expect(Math.abs(at! - (NOW + 2 * H))).toBeLessThan(1000);
+    expect(at).toEqual({ kind: 'estimated', at: NOW + 2 * H });
+  });
+
+  it('requires separate observations and uses their measured pace for an estimate', () => {
+    const m = meter('session', 60, 3);
+    expect(forecastExhaustion(m, [{ at: NOW, used: 0.6 }], NOW)).toEqual({
+      kind: 'possible',
+    });
+    expect(forecastExhaustion(m, [{ at: NOW - H, used: 0.4 }], NOW)).toEqual({
+      kind: 'estimated',
+      at: NOW + 2 * H,
+    });
+    expect(forecastExhaustion(m, [{ at: NOW - H, used: 0.6 }], NOW)).toBeUndefined();
   });
 
   it('says nothing when the window lasts until its reset or there is too little signal', () => {

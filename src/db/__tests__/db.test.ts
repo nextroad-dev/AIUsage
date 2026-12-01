@@ -195,6 +195,11 @@ describe('snapshots', () => {
       { at: Date.parse('2026-10-05T00:00:00.000Z'), used: 0.2 },
       { at: Date.parse('2026-10-06T00:00:00.000Z'), used: 0.4 },
     ]);
+    const weekly = latest.meters.find((m) => m.id === 'weekly')!;
+    expect(await repos.snapshots.meterHistory('a', weekly)).toEqual([
+      { at: Date.parse('2026-10-05T00:00:00.000Z'), value: 20 },
+      { at: Date.parse('2026-10-06T00:00:00.000Z'), value: 40 },
+    ]);
   });
 
   it('prefers the latest snapshot with data over a newer failure', async () => {

@@ -21,35 +21,32 @@ export interface UsagePoint {
   used: number;
 }
 
-/**
- * When will this window run out at the current pace? Linear projection from the earliest point of
- * the current cycle (or the window start, where usage is zero, when the window length is known) to
- * the latest value. Returns the epoch ms of exhaustion only when it lands before the reset — a
- * window that lasts until it resets needs no warning. Undefined when there is not enough signal.
- */
+export type ExhaustionForecast = { kind: 'possible' } | { kind: 'estimated'; at: number };
+
 export function forecastExhaustion(
   meter: Meter,
   cyclePoints: UsagePoint[],
-  now: number,
-): number | undefined {
+  observedAt: number,
+): ExhaustionForecast | undefined {
   const used = usedFraction(meter);
   if (used === undefined || used >= 1) return undefined;
-  const resetAt = meter.resetsAt ? Date.parse(meter.resetsAt) : NaN;
-  if (!Number.isFinite(resetAt) || resetAt <= now) return undefined;
+  const resetAt = Date.parse(meter.resetsAt ?? '');
+  if (!Number.isFinite(resetAt) || resetAt <= observedAt) return undefined;
 
-  const points = [...cyclePoints].filter((p) => p.at <= now).sort((a, b) => a.at - b.at);
-  const len = WINDOW_MS[meter.id];
-  if (len !== undefined) {
-    const start = resetAt - len;
-    if (start < now) points.unshift({ at: start, used: 0 });
+  // cycleSamples includes the current reading. Only an earlier observation can establish a rate.
+  const first = cyclePoints.filter((point) => point.at < observedAt).sort((a, b) => a.at - b.at)[0];
+  if (first && observedAt - first.at >= 15 * MINUTE) {
+    const change = used - first.used;
+    if (change <= 0.02) return undefined;
+    const at = observedAt + ((1 - used) * (observedAt - first.at)) / change;
+    return at < resetAt ? { kind: 'estimated', at } : undefined;
   }
-  points.push({ at: now, used });
-  const first = points[0];
-  const span = now - first.at;
-  // too little history (or no progress) to call a pace
-  if (span < 15 * MINUTE || used - first.used <= 0.02) return undefined;
 
-  const rate = (used - first.used) / span;
-  const at = now + (1 - used) / rate;
-  return at < resetAt ? at : undefined;
+  const length = WINDOW_MS[meter.id];
+  if (!length) return undefined;
+  const elapsed = observedAt - (resetAt - length);
+  if (elapsed >= 15 * MINUTE && used > 0.02 && used > elapsed / length) {
+    return { kind: 'possible' };
+  }
+  return undefined;
 }

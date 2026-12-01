@@ -36,6 +36,7 @@ import { StatusBadge } from '@/ui/status-badge';
 import { CodexResetSection } from '@/ui/codex-reset-section';
 import { useRefreshCodexReset } from '@/data/codex-reset/hooks';
 import { Notice } from '@/ui/notice';
+import { MeterHistory } from '@/ui/meter-history';
 
 const keyOf = (m: Meter) => `${m.id}:${m.scope.type === 'model' ? m.scope.name : ''}`;
 
@@ -136,17 +137,20 @@ function ExpandableMeter({ meter, now, view }: { meter: Meter; now: Date; view: 
   const t = useT();
   const [open, setOpen] = useState(false);
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityState={{ expanded: open }}
-      accessibilityHint={open ? t('Show less') : t('Show details')}
-      onPress={() => {
-        haptics.tap();
-        setOpen(!open);
-      }}
-    >
-      <MeterRow meter={meter} now={now} view={view} compact={!open} />
-    </Pressable>
+    <>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        accessibilityHint={open ? t('Show less') : t('Show details')}
+        onPress={() => {
+          haptics.tap();
+          setOpen(!open);
+        }}
+      >
+        <MeterRow meter={meter} now={now} view={view} compact={!open} />
+      </Pressable>
+      {open && <MeterHistory meter={meter} accountId={view.account.id} />}
+    </>
   );
 }
 
@@ -274,7 +278,7 @@ export default function AccountDetailScreen() {
         )}
         {status.kind === 'authExpired' ? (
           <ThemedText type="small">
-            {t('The credential was rejected. Remove and add the account again.')}
+            {t('The credential was rejected. Reconnect this account.')}
           </ThemedText>
         ) : status.message && status.kind !== 'stale' ? (
           <ThemedText type="small" themeColor="textSecondary">
@@ -331,6 +335,23 @@ export default function AccountDetailScreen() {
       ) : (
         <Animated.View key="manage" exiting={exitFade}>
           <Section title={t('Manage')}>
+            {v.source === 'auto' && v.meta && (
+              <Button
+                title={t('Reconnect account')}
+                kind="secondary"
+                onPress={() =>
+                  router.push({
+                    pathname: '/add/[providerId]',
+                    params: { providerId: v.account.providerId, reconnect: accountId },
+                  })
+                }
+              />
+            )}
+            <Button
+              title={v.favorite ? t('Remove from favorites') : t('Add to favorites')}
+              kind="secondary"
+              onPress={() => void actions.setFavorite(accountId, !v.favorite)}
+            />
             <Button
               title={t('Rename')}
               kind="secondary"

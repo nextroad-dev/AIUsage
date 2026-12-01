@@ -11,7 +11,7 @@ import { Spacing } from '@/constants/theme';
 import { isLoopbackAvailable } from '@/authkit/loopback';
 import { meterText } from '@/core/format';
 import type { AuthMethod, Credential } from '@/core/types';
-import { keys, useServices } from '@/data/hooks';
+import { keys, useAccountView, useServices } from '@/data/hooks';
 import { newId } from '@/data/services';
 import { useT } from '@/i18n';
 import { useTheme } from '@/hooks/use-theme';
@@ -26,7 +26,11 @@ import { enterFade, enterItem, exitFade, layoutShift } from '@/ui/motion';
 type Mode = 'browser' | 'device' | 'key';
 
 export default function AddProviderScreen() {
-  const { providerId } = useLocalSearchParams<{ providerId: string }>();
+  const { providerId, reconnect } = useLocalSearchParams<{
+    providerId: string;
+    reconnect?: string;
+  }>();
+  const existing = useAccountView(reconnect ?? '').data;
   const router = useRouter();
   const services = useServices().data;
   const qc = useQueryClient();
@@ -93,20 +97,34 @@ export default function AddProviderScreen() {
   const isToken = meta.id === 'copilot';
   const connect = async (cred: Credential, authMethod: AuthMethod) => {
     if (!services || saving.current || !supportsCredential(meta.id, authMethod, cred)) return;
+    if (reconnect && (!existing || existing.account.providerId !== meta.id)) return;
     saving.current = true;
     setBusy(true);
     setResult(null);
     setSaveError(undefined);
     let added: string | undefined;
     try {
+      if (reconnect && meta.id === 'relay' && cred.type === 'apiKey') {
+        const previous = await services.credentials.load(reconnect);
+        if (previous?.type !== 'apiKey' || !previous.baseUrl)
+          throw new Error('Missing relay address');
+        cred = { ...cred, baseUrl: previous.baseUrl, adapter: previous.adapter };
+      }
       const res = await validateCredential(meta.id, cred, {
         fetch: (...a) => fetch(...a),
         now: () => new Date(),
-        region,
+        region: reconnect ? existing?.account.region : region,
       });
       setResult(res);
       if (!res.ok) {
         haptics.error();
+        return;
+      }
+      if (reconnect) {
+        await services.accounts.replaceCredential(reconnect, authMethod, cred, res.snapshot);
+        await qc.invalidateQueries({ queryKey: keys.views });
+        haptics.success();
+        router.back();
         return;
       }
       const id = newId();
@@ -128,11 +146,15 @@ export default function AddProviderScreen() {
       await qc.invalidateQueries({ queryKey: keys.views });
       haptics.success();
       router.dismissAll();
-    } catch {
+    } catch (error) {
       // A half-saved account would linger and be duplicated by the retry the message asks for.
       if (added) await services.accounts.remove(added).catch(() => undefined);
       haptics.error();
-      setSaveError(t('Could not save the account. Please try again.'));
+      setSaveError(
+        error instanceof Error && error.message === 'The signed-in account does not match.'
+          ? t('The signed-in account does not match the existing account.')
+          : t('Could not save the account. Please try again.'),
+      );
     } finally {
       saving.current = false;
       setBusy(false);
@@ -180,13 +202,23 @@ export default function AddProviderScreen() {
           }}
         />
       )}
-      <Field
-        label={t('Name')}
-        value={label}
-        onChangeText={setLabel}
-        autoCapitalize="sentences"
-        editable={!busy}
-      />
+      {reconnect ? (
+        <Band>
+          <ThemedText type="small">
+            {t(
+              'Make sure you sign in to the same account. The service may not provide an identity to verify.',
+            )}
+          </ThemedText>
+        </Band>
+      ) : (
+        <Field
+          label={t('Name')}
+          value={label}
+          onChangeText={setLabel}
+          autoCapitalize="sentences"
+          editable={!busy}
+        />
+      )}
       {/* switching sign-in mode cross-fades the panel instead of snapping */}
       <Animated.View key={mode} entering={enterFade} layout={layoutShift}>
         {mode === 'browser' && browserProvider && (
@@ -205,7 +237,7 @@ export default function AddProviderScreen() {
         )}
         {mode === 'key' && keyEntry && (
           <View style={{ gap: Spacing.three }}>
-            {meta.regions && (
+            {meta.regions && !reconnect && (
               <View style={{ gap: Spacing.two }}>
                 <ThemedText type="small" themeColor="textSecondary">
                   {t('Region')}
@@ -231,7 +263,7 @@ export default function AddProviderScreen() {
               hint={t('Stored in the device Keychain. Prefer a read-only key.')}
             />
             <Button
-              title={t('Check and add')}
+              title={reconnect ? t('Check and reconnect') : t('Check and add')}
               onPress={() => connect({ type: 'apiKey', key: apiKey.trim() }, 'apiKey')}
               loading={busy}
               disabled={!apiKey.trim() || !services}

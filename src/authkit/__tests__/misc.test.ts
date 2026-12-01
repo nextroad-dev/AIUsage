@@ -1,4 +1,5 @@
 import { AccountService } from '@/authkit/account-service';
+import { withAccountLock } from '@/authkit/account-lock';
 import { shouldRelock } from '@/authkit/biometric';
 import { CredentialStore, memoryKv } from '@/authkit/secure';
 import {
@@ -116,6 +117,57 @@ describe('AccountService', () => {
     );
     await expect(failing.add(acct('z'), { type: 'apiKey', key: 'k' })).rejects.toThrow('db down');
     expect(await creds.load('z')).toBeNull();
+  });
+
+  it('reconnects without deleting account history and retains old credentials on invalid replacement', async () => {
+    const { repos, creds, svc } = await setup();
+    await svc.add(acct('a'), { type: 'apiKey', key: 'old' });
+    const snapshot = {
+      providerId: 'openrouter',
+      accountId: 'a',
+      fetchedAt: new Date().toISOString(),
+      status: { type: 'ok' as const },
+      meters: [],
+    };
+    await repos.snapshots.save(snapshot);
+    await svc.replaceCredential('a', 'apiKey', { type: 'apiKey', key: 'new' }, snapshot);
+    expect(await creds.load('a')).toEqual({ type: 'apiKey', key: 'new' });
+    expect((await repos.accounts.get('a'))?.label).toBe('a');
+    expect((await repos.snapshots.latest('a', 'openrouter'))?.accountId).toBe('a');
+    await expect(
+      svc.replaceCredential('a', 'manual', { type: 'apiKey', key: 'bad' }, snapshot),
+    ).rejects.toThrow();
+    expect(await creds.load('a')).toEqual({ type: 'apiKey', key: 'new' });
+  });
+
+  it('serializes reconnection behind an in-flight refresh', async () => {
+    const { creds, svc } = await setup();
+    await svc.add(acct('a'), { type: 'apiKey', key: 'old' });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const running = withAccountLock('a', async () => {
+      await gate;
+    });
+    const snapshot = {
+      providerId: 'openrouter',
+      accountId: 'a',
+      fetchedAt: new Date().toISOString(),
+      status: { type: 'ok' as const },
+      meters: [],
+    };
+    const reconnect = svc.replaceCredential(
+      'a',
+      'apiKey',
+      { type: 'apiKey', key: 'new' },
+      snapshot,
+    );
+    expect(await creds.load('a')).toEqual({ type: 'apiKey', key: 'old' });
+    release();
+    await running;
+    await reconnect;
+    expect(await creds.load('a')).toEqual({ type: 'apiKey', key: 'new' });
   });
 
   it('removeAll wipes every account', async () => {

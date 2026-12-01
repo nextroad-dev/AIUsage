@@ -9,6 +9,43 @@ export const zh: Record<string, string> = {
   'Experimental: sign in to Google in the browser to read Antigravity quotas.':
     '实验性功能：在浏览器登录 Google，读取 Antigravity 额度。',
 
+  'Subscription quota · ChatGPT sign-in': '订阅剩余额度 · ChatGPT 登录',
+  'Copilot quota · GitHub sign-in or personal access token':
+    'Copilot 额度 · GitHub 登录或个人访问令牌',
+  'Key usage · Sign in or use an API key (management key for balance)':
+    'Key 用量 · 登录或使用 API Key（查账户余额需管理 Key）',
+  'Relay balance · Site address and API key': '中转站余额 · 站点地址和 API Key',
+  'Model quotas · Experimental browser sign-in': '模型额度 · 实验性浏览器登录',
+  'Credits and ClinePass quota · API key': '积分余额与 ClinePass 额度 · API Key',
+  'Organization API spend · Admin API key': '组织 API 花费 · 需组织 Admin API Key',
+  'Subscription quota · API key': '订阅额度 · API Key',
+  'API balance · API key': 'API 账户余额 · API Key',
+  'Point balance · API key': '积分余额 · API Key',
+  'API credits · API key': 'API 积分余额 · API Key',
+  'Quota and credits · API key': '额度和积分 · API Key',
+  'At this cycle’s average pace, quota may run out before reset.':
+    '按本周期平均速度，额度可能在重置前用完。',
+
+  'The signed-in account does not match the existing account.': '登录的账号与原账号不一致。',
+  'Reconnect account': '重新连接账号',
+  'Check and reconnect': '验证并重新连接',
+  'The credential was rejected. Reconnect this account.': '凭据已失效，请重新连接此账号。',
+  'Make sure you sign in to the same account. The service may not provide an identity to verify.':
+    '请确保登录的是同一个账号，服务商可能无法提供可核验的身份信息。',
+  'Reset date: {date}': '重置日期：{date}',
+  'Usage history': '用量趋势',
+  'Not enough readings to show a trend.': '读数不足，暂时无法显示趋势。',
+  'Last 35 days': '最近 35 天',
+  'Reading {date}: {value}': '{date} 读数：{value}',
+  'Quota display': '额度显示',
+  All: '全部',
+  'Filter accounts': '筛选账号',
+  Favorites: '收藏',
+  'Needs attention': '需要关注',
+  'No accounts in this view.': '此视图中没有账号。',
+  'Add to favorites': '加入收藏',
+  'Remove from favorites': '取消收藏',
+
   // notifications: short titles, the account in the body
   'Sign in again': '需要重新登录',
   '{name}: the login was rejected, usage cannot update.': '{name}：登录已失效，用量无法更新。',

@@ -8,9 +8,14 @@ import { resolveLocale, setLocale, type LocaleSetting, type ThemeSetting } from 
 const LOCALE_KEY = 'locale-setting';
 const APPEARANCE_KEY = 'appearance-setting';
 const ACCENT_KEY = 'accent-setting';
+const METER_DISPLAY_KEY = 'meter-display';
 const SPONSOR_KEY = 'sponsor-card-dismissed';
 
+export type MeterDisplay = 'used' | 'remaining';
+
 interface Preferences {
+  meterDisplay: MeterDisplay;
+  setMeterDisplay: (v: MeterDisplay) => void;
   localeSetting: LocaleSetting;
   themeSetting: ThemeSetting;
   accentSetting: AccentName;
@@ -23,6 +28,8 @@ interface Preferences {
 }
 
 const PreferencesContext = createContext<Preferences>({
+  meterDisplay: 'used',
+  setMeterDisplay: () => {},
   localeSetting: 'system',
   themeSetting: 'system',
   accentSetting: DEFAULT_ACCENT,
@@ -39,6 +46,7 @@ const PreferencesContext = createContext<Preferences>({
  * Persisted in the SQLite settings repo; applied to t() on load and on change.
  */
 export function PreferencesProvider({ children }: { children: ReactNode }) {
+  const [meterDisplay, setMeterDisplayState] = useState<MeterDisplay>('used');
   const [localeSetting, setLocaleState] = useState<LocaleSetting>('system');
   const [themeSetting, setThemeState] = useState<ThemeSetting>('system');
   const [accentSetting, setAccentState] = useState<AccentName>(DEFAULT_ACCENT);
@@ -48,13 +56,15 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
     let cancelled = false;
     getServices()
       .then(async (s) => {
-        const [l, a, c, d] = await Promise.all([
+        const [l, a, c, d, display] = await Promise.all([
           s.repos.settings.getJson<LocaleSetting>(LOCALE_KEY, 'system'),
           s.repos.settings.getJson<ThemeSetting>(APPEARANCE_KEY, 'system'),
           s.repos.settings.getJson<unknown>(ACCENT_KEY, DEFAULT_ACCENT),
           s.repos.settings.getJson<boolean>(SPONSOR_KEY, false),
+          s.repos.settings.getJson<MeterDisplay>(METER_DISPLAY_KEY, 'used'),
         ]);
         if (cancelled) return;
+        setMeterDisplayState(display === 'remaining' ? 'remaining' : 'used');
         setLocaleState(l);
         setThemeState(a);
         // an unknown stored value (e.g. a colour removed in a later version) falls back to the default
@@ -101,6 +111,13 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
       .catch(() => {});
   }, []);
 
+  const setMeterDisplay = useCallback((v: MeterDisplay) => {
+    setMeterDisplayState(v);
+    getServices()
+      .then((s) => s.repos.settings.setJson(METER_DISPLAY_KEY, v))
+      .catch(() => {});
+  }, []);
+
   const setSponsorDismissed = useCallback((v: boolean) => {
     setSponsorState(v);
     getServices()
@@ -111,6 +128,8 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
   return (
     <PreferencesContext.Provider
       value={{
+        meterDisplay,
+        setMeterDisplay,
         localeSetting,
         themeSetting,
         accentSetting,

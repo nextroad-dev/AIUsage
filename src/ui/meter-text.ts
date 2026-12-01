@@ -34,11 +34,15 @@ export function forecastText(
   now: Date,
   t: Translator,
 ): string | undefined {
-  const at = view.forecasts?.[keyOf(m)];
-  if (at === undefined) return undefined;
-  const c = countdown(new Date(at).toISOString(), now);
+  const forecast = view.forecasts?.[keyOf(m)];
+  if (!forecast || !m.resetsAt || Date.parse(m.resetsAt) <= now.getTime()) return undefined;
+  if (forecast.kind === 'possible')
+    return t('At this cycle’s average pace, quota may run out before reset.');
+  const c = countdown(new Date(forecast.at).toISOString(), now);
   if (!c || c.elapsed) return undefined;
-  return t('Runs out in {time} at this pace', { time: formatCountdown(c.label, t) });
+  return t('Runs out in {time} at this pace', {
+    time: formatCountdown(c.label, t),
+  });
 }
 
 /** Plan end / renewal line, flagged when it is a week away or less. */
@@ -51,7 +55,10 @@ export function renewalInfo(
   if (!Number.isFinite(at) || at < now.getTime()) return undefined;
   const days = daysUntil(at, now.getTime());
   const left = days <= 1 ? t('within a day') : t('{n} days left', { n: days });
-  return { text: t('Plan until {date} ({left})', { date: formatDate(at), left }), soon: days <= 7 };
+  return {
+    text: t('Plan until {date} ({left})', { date: formatDate(at), left }),
+    soon: days <= 7,
+  };
 }
 
 /** Level colour for a usage share; always paired with the printed figures. */

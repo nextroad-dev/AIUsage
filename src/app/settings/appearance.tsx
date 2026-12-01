@@ -5,13 +5,15 @@ import { Section } from '@/components/section';
 import { ThemedText } from '@/components/themed-text';
 import { Accents, Spacing, type AccentName } from '@/constants/theme';
 import { useT, type LocaleSetting, type ThemeSetting } from '@/i18n';
-import { usePreferences } from '@/providers/preferences';
+import { usePreferences, type MeterDisplay } from '@/providers/preferences';
 import { ColorSwatches, Segmented } from '@/ui/controls';
 import { ACCENT_LABELS } from '@/ui/settings-labels';
 
 export default function AppearanceSettingsScreen() {
   const t = useT();
   const {
+    meterDisplay,
+    setMeterDisplay,
     localeSetting,
     themeSetting,
     accentSetting,
@@ -32,6 +34,18 @@ export default function AppearanceSettingsScreen() {
           label={t('Language')}
           value={localeSetting}
           onChange={(v) => setLocaleSetting(v)}
+        />
+      </Section>
+
+      <Section title={t('Quota display')}>
+        <Segmented<MeterDisplay>
+          options={[
+            { value: 'used', label: t('Used') },
+            { value: 'remaining', label: t('Remaining') },
+          ]}
+          label={t('Quota display')}
+          value={meterDisplay}
+          onChange={setMeterDisplay}
         />
       </Section>
 

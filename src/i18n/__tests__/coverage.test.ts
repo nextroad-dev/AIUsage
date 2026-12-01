@@ -37,6 +37,7 @@ describe('Chinese coverage', () => {
   it('translates strings that are looked up dynamically at render time', () => {
     const dynamic = new Set<string>();
     for (const p of providers) {
+      if (p.discoveryHint) dynamic.add(p.discoveryHint);
       if (p.note) dynamic.add(p.note);
       for (const r of p.regions ?? []) dynamic.add(r.label);
     }
@@ -70,6 +71,7 @@ describe('Chinese coverage', () => {
   it('has no stale entries that nothing uses', () => {
     // entries may be used dynamically, so only check the obviously static ones are still present in source
     const used = new Set(literalsInSource());
+    for (const p of providers) if (p.discoveryHint) used.add(p.discoveryHint);
     const orphans = Object.keys(zh).filter(
       (k) =>
         !used.has(k) &&

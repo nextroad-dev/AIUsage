@@ -28,6 +28,8 @@ export interface ProviderMeta {
   plugin?: ProviderPlugin;
   connect?: ConnectFlow;
   regions?: { key: string; label: string }[];
+  discoveryHint?: string;
+  aliases?: string[];
   note?: string;
 }
 
@@ -40,6 +42,7 @@ const REGIONS = [
 export const providers: ProviderMeta[] = [
   {
     id: 'antigravity',
+    discoveryHint: 'Model quotas · Experimental browser sign-in',
     name: 'Google Antigravity',
     automation: 'plugin',
     auth: ['oauthPkce'],
@@ -49,6 +52,8 @@ export const providers: ProviderMeta[] = [
   },
   {
     id: 'codex',
+    discoveryHint: 'Subscription quota · ChatGPT sign-in',
+    aliases: ['OpenAI', 'ChatGPT Plus'],
     name: 'ChatGPT / Codex',
     automation: 'plugin',
     // deviceCode stays accepted so existing device-code accounts keep working; new connections
@@ -60,6 +65,7 @@ export const providers: ProviderMeta[] = [
   },
   {
     id: 'copilot',
+    discoveryHint: 'Copilot quota · GitHub sign-in or personal access token',
     name: 'GitHub Copilot',
     automation: 'plugin',
     auth: ['deviceCode', 'apiKey'],
@@ -68,6 +74,7 @@ export const providers: ProviderMeta[] = [
   },
   {
     id: 'kimi-code',
+    discoveryHint: 'Subscription quota · API key',
     name: 'Kimi Code',
     automation: 'spec',
     auth: ['apiKey'],
@@ -76,6 +83,7 @@ export const providers: ProviderMeta[] = [
   },
   {
     id: 'kimi-balance',
+    discoveryHint: 'API balance · API key',
     name: 'Kimi Open Platform',
     automation: 'spec',
     auth: ['apiKey'],
@@ -84,6 +92,7 @@ export const providers: ProviderMeta[] = [
   },
   {
     id: 'openrouter',
+    discoveryHint: 'Key usage · Sign in or use an API key (management key for balance)',
     name: 'OpenRouter',
     automation: 'spec',
     auth: ['oauthPkce', 'apiKey'],
@@ -93,6 +102,7 @@ export const providers: ProviderMeta[] = [
   },
   {
     id: 'minimax',
+    discoveryHint: 'Subscription quota · API key',
     name: 'MiniMax Token Plan',
     automation: 'spec',
     auth: ['apiKey'],
@@ -101,6 +111,7 @@ export const providers: ProviderMeta[] = [
   },
   {
     id: 'zai',
+    discoveryHint: 'Subscription quota · API key',
     name: 'GLM Coding Plan (z.ai)',
     automation: 'spec',
     auth: ['apiKey'],
@@ -109,15 +120,24 @@ export const providers: ProviderMeta[] = [
   },
   {
     id: 'runway',
+    discoveryHint: 'API credits · API key',
     name: 'Runway Open Platform',
     automation: 'spec',
     auth: ['apiKey'],
     spec: specs.runway,
     note: 'API organization only, not web subscription credits.',
   },
-  { id: 'poe', name: 'Poe', automation: 'spec', auth: ['apiKey'], spec: specs.poe },
+  {
+    id: 'poe',
+    discoveryHint: 'Point balance · API key',
+    name: 'Poe',
+    automation: 'spec',
+    auth: ['apiKey'],
+    spec: specs.poe,
+  },
   {
     id: 'deepseek',
+    discoveryHint: 'API balance · API key',
     name: 'DeepSeek Open Platform',
     automation: 'spec',
     auth: ['apiKey'],
@@ -125,6 +145,7 @@ export const providers: ProviderMeta[] = [
   },
   {
     id: 'command-goat',
+    discoveryHint: 'Quota and credits · API key',
     name: 'Command Code',
     automation: 'spec',
     auth: ['apiKey'],
@@ -133,6 +154,7 @@ export const providers: ProviderMeta[] = [
   },
   {
     id: 'openai-platform',
+    discoveryHint: 'Organization API spend · Admin API key',
     name: 'OpenAI Open Platform',
     automation: 'plugin',
     auth: ['apiKey'],
@@ -141,6 +163,7 @@ export const providers: ProviderMeta[] = [
   },
   {
     id: 'anthropic-platform',
+    discoveryHint: 'Organization API spend · Admin API key',
     name: 'Anthropic Open Platform',
     automation: 'plugin',
     auth: ['apiKey'],
@@ -149,6 +172,7 @@ export const providers: ProviderMeta[] = [
   },
   {
     id: 'relay',
+    discoveryHint: 'Relay balance · Site address and API key',
     name: 'API relay',
     automation: 'plugin',
     auth: ['apiKey'],
@@ -158,6 +182,7 @@ export const providers: ProviderMeta[] = [
   },
   {
     id: 'cline',
+    discoveryHint: 'Credits and ClinePass quota · API key',
     name: 'Cline / ClinePass',
     automation: 'plugin',
     auth: ['apiKey'],
@@ -166,6 +191,7 @@ export const providers: ProviderMeta[] = [
   },
   {
     id: 'opencode-go',
+    discoveryHint: 'Subscription quota · API key',
     name: 'OpenCode Go',
     automation: 'spec',
     auth: ['apiKey'],

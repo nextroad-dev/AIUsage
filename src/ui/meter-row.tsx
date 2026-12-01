@@ -7,6 +7,7 @@ import { elapsedFraction, level, usedFraction } from '@/core/meter-utils';
 import type { Meter } from '@/core/types';
 import { useT } from '@/i18n';
 import type { AccountView } from '@/data/summary';
+import { usePreferences } from '@/providers/preferences';
 import { useTheme } from '@/hooks/use-theme';
 import { forecastText, meterTitle, resetShort, resetText, useLevelColor } from '@/ui/meter-text';
 import { windowFor, WindowBar } from '@/ui/window-bar';
@@ -72,11 +73,14 @@ function CompactMeterRow({
 }) {
   const t = useT();
   const theme = useTheme();
+  const { meterDisplay } = usePreferences();
   const title = meterTitle(meter, t);
   const fraction = usedFraction(meter);
   const window = windowFor(meter, t);
+  const remaining = meterDisplay === 'remaining' && fraction !== undefined;
+  const shownFraction = remaining ? Math.max(0, 1 - fraction) : fraction;
   const value =
-    fraction === undefined ? window.used : `${Math.round(Math.max(0, fraction) * 100)}%`;
+    shownFraction === undefined ? window.used : `${Math.round(Math.max(0, shownFraction) * 100)}%`;
   const reset = resetText(meter, now, t);
   const short = resetShort(meter, now, t);
   const valueColor = fraction !== undefined && fraction >= 0.6 ? color : theme.text;
@@ -84,7 +88,7 @@ function CompactMeterRow({
     title,
     fraction === undefined
       ? `${window.label ?? t('used')} ${window.used}`
-      : `${t('used')} ${value}`,
+      : `${remaining ? t('Remaining') : t('used')} ${value}`,
     reset,
     forecast,
   ]
@@ -93,10 +97,10 @@ function CompactMeterRow({
 
   return (
     <CompactRow
-      title={title}
-      fraction={fraction}
+      title={remaining ? `${title} · ${t('Remaining')}` : title}
+      fraction={shownFraction}
       color={color}
-      pace={elapsedFraction(meter, now)}
+      pace={remaining ? undefined : elapsedFraction(meter, now)}
       value={value}
       valueColor={valueColor}
       trailing={short}

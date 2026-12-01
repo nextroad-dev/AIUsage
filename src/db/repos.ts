@@ -82,6 +82,10 @@ export class AccountRepo {
     await this.db.run('UPDATE accounts SET label = ? WHERE id = ?', [label, id]);
   }
 
+  async setAuthMethod(id: string, method: AuthMethod): Promise<void> {
+    await this.db.run('UPDATE accounts SET auth_method = ? WHERE id = ?', [method, id]);
+  }
+
   async setManualConfig(id: string, config: ManualAccountConfig): Promise<void> {
     await this.db.run('UPDATE accounts SET config_json = ? WHERE id = ?', [
       JSON.stringify(config),
@@ -105,6 +109,8 @@ export class AccountRepo {
       ]) {
         await this.db.run(`DELETE FROM ${t} WHERE account_id = ?`, [id]);
       }
+      await this.db.run('DELETE FROM settings WHERE key = ?', [`favorite:${id}`]);
+      await this.db.run('DELETE FROM settings WHERE key = ?', [`favorite:${id}`]);
       await this.db.run('DELETE FROM accounts WHERE id = ?', [id]);
     });
   }
@@ -244,6 +250,26 @@ export class SnapshotRepo {
    * keys (`id` or `id:model`). A sample belongs to the cycle when its reset time is within ten
    * minutes of the current one (providers that report "seconds until reset" drift slightly).
    */
+  async meterHistory(accountId: string, meter: Meter): Promise<{ at: number; value: number }[]> {
+    const reset = meter.resetsAt ? Date.parse(meter.resetsAt) : null;
+    const model = meter.scope.type === 'model' ? meter.scope.name : null;
+    const rows = await this.db.all<SampleRow & { fetched_at: number }>(
+      'SELECT * FROM meter_samples WHERE account_id = ? AND meter_id = ? AND fetched_at >= ? ORDER BY fetched_at',
+      [accountId, meter.id, (reset ?? Date.now()) - 35 * DAY],
+    );
+    return rows
+      .filter(
+        (row) =>
+          row.scope_model === model &&
+          row.kind === meter.kind.type &&
+          row.unit === (meter.kind.type === 'percent' ? '%' : meter.kind.unit) &&
+          (reset === null
+            ? row.resets_at === null
+            : row.resets_at !== null && Math.abs(row.resets_at - reset) <= 10 * 60_000),
+      )
+      .map((row) => ({ at: row.fetched_at, value: row.value }));
+  }
+
   async cycleSamples(
     accountId: string,
     current: Meter[],

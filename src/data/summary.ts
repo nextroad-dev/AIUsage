@@ -1,3 +1,4 @@
+import type { ExhaustionForecast } from '@/core/forecast';
 import { usedFraction } from '@/core/meter-utils';
 import type { UsageSnapshot } from '@/core/types';
 import type { Price } from '@/data/prices';
@@ -12,8 +13,9 @@ export interface AccountView {
   source: 'auto' | 'legacy';
   /** monthly price the user entered for this account */
   price?: Price;
-  /** epoch ms each meter (alert meter key) runs out at the current pace, when before its reset */
-  forecasts?: Record<string, number>;
+  favorite?: boolean;
+  /** Exhaustion risk for each meter in its current reset cycle */
+  forecasts?: Record<string, ExhaustionForecast>;
 }
 
 export type DisplayKind =
