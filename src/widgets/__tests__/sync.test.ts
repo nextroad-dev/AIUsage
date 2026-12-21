@@ -2,6 +2,7 @@ import { Platform } from 'react-native';
 
 import type { Meter } from '@/core/types';
 import type { AccountView } from '@/data/summary';
+import { createTranslator } from '@/i18n';
 import { syncWidget, widgetProps, widgetTimeline } from '@/widgets/sync';
 
 const mockUpdateWidget = jest.fn();
@@ -48,6 +49,7 @@ describe('widget data', () => {
       [view('calm', [pct('weekly', 10)]), view('busy', [pct('weekly', 30), pct('session', 90, 2)])],
       NOW,
     );
+    expect(p.dueLabel).toBe('Due');
     expect(p.accounts.map((a) => a.name)).toEqual(['busy', 'calm']);
     expect(p.accounts[0].meters.map((m) => [m.short, m.used])).toEqual([
       ['5h', 0.9],
@@ -61,15 +63,37 @@ describe('widget data', () => {
     expect(p.accounts.map((a) => a.name)).toEqual(['active']);
   });
 
-  it('adds a timeline entry at each reset where the window reads as fresh', () => {
+  it('keeps last confirmed usage and marks due once a reset has passed', () => {
+    const p = widgetProps([view('stale', [pct('session', 90, -1), pct('weekly', 30, 5)])], NOW);
+    const meters = p.accounts[0].meters;
+    expect(meters[0]).toMatchObject({ short: '5h', used: 0.9, due: true });
+    expect(meters[0].resetsAt).toBeUndefined();
+    expect(meters[1]).toMatchObject({ short: 'Week', used: 0.3 });
+    expect(meters[1].due).toBeUndefined();
+    expect(meters[1].resetsAt).toBe(NOW + 5 * H);
+
+    const zh = widgetProps([view('stale', [pct('session', 90, -1)])], NOW, createTranslator('zh'));
+    expect(zh.dueLabel).toBe('待重置');
+    expect(zh.accounts[0].meters[0]).toMatchObject({ used: 0.9, due: true });
+  });
+
+  it('adds a timeline entry at each reset without fabricating fresh 0%', () => {
     const entries = widgetTimeline(
       [view('busy', [pct('session', 90, 2), pct('weekly', 30, 50)])],
       NOW,
     );
     expect(entries.map((e) => e.date.getTime())).toEqual([NOW, NOW + 2 * H, NOW + 50 * H]);
+    expect(entries[0].props.accounts[0].meters.every((m) => !m.due)).toBe(true);
+
     const afterFirst = entries[1].props.accounts[0].meters;
-    expect(afterFirst.find((m) => m.short === '5h')?.used).toBe(0);
-    expect(afterFirst.find((m) => m.short === 'Week')?.used).toBe(0.3);
+    expect(afterFirst.find((m) => m.short === '5h')).toMatchObject({ used: 0.9, due: true });
+    expect(afterFirst.find((m) => m.short === '5h')?.resetsAt).toBeUndefined();
+    expect(afterFirst.find((m) => m.short === 'Week')).toMatchObject({ used: 0.3 });
+    expect(afterFirst.find((m) => m.short === 'Week')?.due).toBeUndefined();
+
+    const afterBoth = entries[2].props.accounts[0].meters;
+    expect(afterBoth.find((m) => m.short === '5h')).toMatchObject({ used: 0.9, due: true });
+    expect(afterBoth.find((m) => m.short === 'Week')).toMatchObject({ used: 0.3, due: true });
   });
 });
 
@@ -105,6 +129,7 @@ describe('syncWidget on Android', () => {
       refreshLabel: 'Refresh',
       emptyText: 'Open AI Usage to add an account.',
       resetsLabel: 'Resets',
+      dueLabel: 'Due',
       accounts: [
         {
           name: 'busy',

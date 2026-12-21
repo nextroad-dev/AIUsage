@@ -59,6 +59,7 @@ describe('buildAndroidWidgetPayload', () => {
       refreshLabel: 'Refresh',
       emptyText: 'Open AI Usage to add an account.',
       resetsLabel: 'Resets',
+      dueLabel: 'Due',
       accounts: [
         {
           name: 'busy',
@@ -160,6 +161,7 @@ describe('buildAndroidWidgetPayload', () => {
     expect(empty.accounts).toEqual([]);
     expect(empty.emptyText).toBe('Open AI Usage to add an account.');
     expect(empty.resetsLabel).toBe('Resets');
+    expect(empty.dueLabel).toBe('Due');
     expect(empty.refreshLabel).toBe('Refresh');
 
     const pausedOnly = buildAndroidWidgetPayload(
@@ -170,14 +172,34 @@ describe('buildAndroidWidgetPayload', () => {
     expect(pausedOnly.emptyText).toBe('Open AI Usage to add an account.');
   });
 
-  it('treats a reset that has already passed as fresh', () => {
+  it('keeps the last confirmed usage and marks due once a reset has passed', () => {
     const payload = buildAndroidWidgetPayload(
       [view('stale', [pct('session', 90, -H)])],
       new Date(NOW),
     );
     const meter = payload.accounts[0].meters[0];
-    expect(meter).toMatchObject({ used: 0, pctText: '0%', level: 'good', resetText: '' });
+    expect(meter).toMatchObject({
+      used: 0.9,
+      pctText: '90%',
+      level: 'bad',
+      due: true,
+      resetText: 'Due',
+    });
     expect(meter.resetsAt).toBeUndefined();
+
+    // The payload was built before the reset but rendered after it passed (offline delay).
+    const delayed = buildAndroidWidgetPayload(
+      [view('stale', [pct('session', 90, 2 * H)])],
+      new Date(NOW + 3 * H),
+    );
+    expect(delayed.accounts[0].meters[0]).toMatchObject({
+      used: 0.9,
+      pctText: '90%',
+      level: 'bad',
+      due: true,
+      resetText: 'Due',
+    });
+    expect(delayed.accounts[0].meters[0].resetsAt).toBeUndefined();
   });
 
   it('formats labels and countdowns for the Chinese locale', () => {
@@ -191,6 +213,7 @@ describe('buildAndroidWidgetPayload', () => {
     expect(payload.refreshLabel).toBe('刷新');
     expect(payload.emptyText).toBe('打开 AI Usage 添加账号。');
     expect(payload.resetsLabel).toBe('重置');
+    expect(payload.dueLabel).toBe('待重置');
     expect(payload.accounts[0].meters[0]).toMatchObject({
       label: '5 小时窗口',
       short: '5小时',
@@ -220,5 +243,19 @@ describe('buildAndroidWidgetPayload', () => {
       t,
     );
     expect(modelPayload.accounts[0].meters[0].label).toBe('5 小时窗口（gpt-5）');
+
+    const expired = buildAndroidWidgetPayload(
+      [view('过期', [pct('session', 90, -H)])],
+      new Date(NOW),
+      t,
+    ).accounts[0].meters[0];
+    expect(expired).toMatchObject({
+      used: 0.9,
+      pctText: '90%',
+      level: 'bad',
+      due: true,
+      resetText: '待重置',
+    });
+    expect(expired.resetsAt).toBeUndefined();
   });
 });

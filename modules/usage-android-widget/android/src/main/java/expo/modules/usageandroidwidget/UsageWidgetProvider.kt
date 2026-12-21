@@ -21,8 +21,8 @@ import kotlin.math.roundToInt
  * `src/widgets/android-payload.ts`); this provider renders the latest stored copy. Nothing here
  * reaches the network, and a missing or malformed payload simply renders the empty state.
  *
- * The payload is untrusted input: every read is guarded, and resets whose time has passed since
- * the last update are shown as fresh (0%) so the widget stays honest while the app is offline.
+ * The payload is untrusted input: every read is guarded. If a reset passes while the app is
+ * offline the last confirmed usage is kept and marked due instead of fabricating a fresh 0%.
  */
 class UsageWidgetProvider : AppWidgetProvider() {
   override fun onUpdate(
@@ -112,6 +112,7 @@ private data class MeterData(
   val pctText: String,
   val level: String,
   val resetText: String,
+  val isDue: Boolean = false,
 )
 
 private data class AccountData(
@@ -123,6 +124,7 @@ private data class PayloadData(
   val accounts: List<AccountData>,
   val emptyText: String,
   val resetsLabel: String,
+  val dueLabel: String,
   val refreshLabel: String,
 )
 
@@ -178,6 +180,8 @@ private fun readPayload(context: Context, nowMs: Long): PayloadData? {
   return try {
     val root = JSONObject(raw)
     val accounts = ArrayList<AccountData>()
+    val rawDueLabel = root.optString("dueLabel", "")
+    val dueLabel = rawDueLabel.ifEmpty { "Due" }
     val accountsJson = root.optJSONArray("accounts")
     if (accountsJson != null) {
       var i = 0
@@ -190,7 +194,7 @@ private fun readPayload(context: Context, nowMs: Long): PayloadData? {
             var j = 0
             while (j < metersJson.length()) {
               val meterJson = metersJson.optJSONObject(j)
-              if (meterJson != null) meters.add(parseMeter(meterJson, nowMs))
+              if (meterJson != null) meters.add(parseMeter(meterJson, nowMs, dueLabel))
               j++
             }
           }
@@ -208,6 +212,7 @@ private fun readPayload(context: Context, nowMs: Long): PayloadData? {
       accounts = accounts,
       emptyText = root.optString("emptyText", "").ifEmpty { fallbackEmpty },
       resetsLabel = root.optString("resetsLabel", ""),
+      dueLabel = dueLabel,
       refreshLabel = root.optString("refreshLabel", ""),
     )
   } catch (_: Exception) {
@@ -215,26 +220,22 @@ private fun readPayload(context: Context, nowMs: Long): PayloadData? {
   }
 }
 
-private fun parseMeter(json: JSONObject, nowMs: Long): MeterData {
+private fun parseMeter(json: JSONObject, nowMs: Long, dueLabel: String): MeterData {
   val rawUsed = json.optDouble("used", -1.0)
-  var used = if (rawUsed.isNaN() || rawUsed.isInfinite()) -1.0 else rawUsed
+  val used = if (rawUsed.isNaN() || rawUsed.isInfinite()) -1.0 else rawUsed
   val resetsAt = json.optLong("resetsAt", 0L)
   val label = json.optString("label", "")
   val short = json.optString("short", "").ifEmpty { label }
   var level = json.optString("level", "")
   var pctText = json.optString("pctText", "")
   var resetText = json.optString("resetText", "")
+  var isDue = json.optBoolean("due", false)
 
-  // Offline honesty: a reset that has already passed reads as fresh (0%) with no countdown.
+  // Offline honesty: a reset that has passed without fresh provider data keeps the last
+  // confirmed usage figures and marks the window due instead of fabricating 0%.
   val expired = resetsAt > 0L && resetsAt <= nowMs
-  if (expired) {
-    resetText = ""
-    if (used >= 0.0) {
-      used = 0.0
-      pctText = "0%"
-      level = "good"
-    }
-  }
+  if (expired) isDue = true
+  if (isDue) resetText = dueLabel
 
   if (level != "good" && level != "warn" && level != "bad" && level != "unknown") {
     level = when {
@@ -254,7 +255,7 @@ private fun parseMeter(json: JSONObject, nowMs: Long): MeterData {
         "${(used.coerceAtLeast(0.0) * 100.0).roundToInt()}%"
       }
   }
-  return MeterData(short, used, pctText, level, resetText)
+  return MeterData(short, used, pctText, level, resetText, isDue)
 }
 
 private fun bindSmallWidget(context: Context, manager: AppWidgetManager, widgetId: Int) {
@@ -263,6 +264,7 @@ private fun bindSmallWidget(context: Context, manager: AppWidgetManager, widgetI
   val top = payload?.accounts?.firstOrNull()
   val meters = top?.meters?.take(2).orEmpty()
   val resetsLabel = payload?.resetsLabel.orEmpty()
+  val dueLabel = payload?.dueLabel ?: "Due"
 
   views.setOnClickPendingIntent(
     R.id.small_root,
@@ -291,8 +293,8 @@ private fun bindSmallWidget(context: Context, manager: AppWidgetManager, widgetI
     views.setViewVisibility(R.id.small_meter2, View.GONE)
   } else {
     views.setViewVisibility(R.id.small_empty, View.GONE)
-    bindSmallMeter(views, 1, meters.getOrNull(0), resetsLabel)
-    bindSmallMeter(views, 2, meters.getOrNull(1), resetsLabel)
+    bindSmallMeter(views, 1, meters.getOrNull(0), resetsLabel, dueLabel)
+    bindSmallMeter(views, 2, meters.getOrNull(1), resetsLabel, dueLabel)
   }
   manager.updateAppWidget(widgetId, views)
 }
@@ -331,6 +333,7 @@ private fun bindMediumWidget(context: Context, manager: AppWidgetManager, widget
   } else {
     views.setViewVisibility(R.id.medium_empty, View.GONE)
     val resetsLabel = payload?.resetsLabel.orEmpty()
+    val dueLabel = payload?.dueLabel ?: "Due"
     for (index in 1..3) {
       val account = accounts.getOrNull(index - 1)
       val meter = account?.meters?.firstOrNull()
@@ -350,6 +353,7 @@ private fun bindMediumWidget(context: Context, manager: AppWidgetManager, widget
           resetId = ids.reset,
           meter = meter,
           resetsLabel = resetsLabel,
+          dueLabel = dueLabel,
         )
       }
     }
@@ -362,6 +366,7 @@ private fun bindSmallMeter(
   index: Int,
   meter: MeterData?,
   resetsLabel: String,
+  dueLabel: String,
 ) {
   val ids = smallMeterIds(index)
   if (meter == null) {
@@ -379,6 +384,7 @@ private fun bindSmallMeter(
     resetId = ids.reset,
     meter = meter,
     resetsLabel = resetsLabel,
+    dueLabel = dueLabel,
   )
 }
 
@@ -392,15 +398,18 @@ private fun bindMeterSlot(
   resetId: Int,
   meter: MeterData,
   resetsLabel: String,
+  dueLabel: String,
 ) {
   views.setTextViewText(labelId, meter.short)
   views.setTextViewText(pctId, meter.pctText)
   views.setTextColor(pctId, Color.parseColor(levelColor(meter.level)))
   bindBar(views, barGoodId, barWarnId, barBadId, meter.level, progressFor(meter.used))
 
+  val isDue = meter.isDue || (dueLabel.isNotEmpty() && meter.resetText == dueLabel)
   val hint =
     when {
       meter.resetText.isEmpty() -> ""
+      isDue -> meter.resetText
       resetsLabel.isEmpty() -> meter.resetText
       else -> "$resetsLabel ${meter.resetText}"
     }

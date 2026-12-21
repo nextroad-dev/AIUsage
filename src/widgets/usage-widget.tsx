@@ -21,6 +21,8 @@ export interface WidgetMeter {
   used: number;
   /** epoch ms of the next reset */
   resetsAt?: number;
+  /** true when the reset time has passed but no fresher usage is available */
+  due?: boolean;
 }
 
 export interface WidgetAccount {
@@ -33,6 +35,7 @@ export interface UsageWidgetProps {
   /** translated copy; the widget runtime cannot reach the app's dictionary */
   emptyText: string;
   resetsLabel: string;
+  dueLabel: string;
 }
 
 /**
@@ -111,17 +114,19 @@ const UsageWidget = (props: UsageWidgetProps, environment: WidgetEnvironment) =>
   }
 
   const AccountBlock = ({ account, size }: { account: WidgetAccount; size: number }) => {
+    const shown = account.meters.slice(0, 2);
     const soonest = account.meters
       .map((m) => m.resetsAt)
       .filter((x): x is number => typeof x === 'number')
       .sort((a, b) => a - b)[0];
+    const isDue = shown.some((m) => m.due);
     return (
       <VStack alignment="leading" spacing={6}>
         <Text modifiers={[font({ size: 13, weight: 'semibold' }), lineLimit(1)]}>
           {account.name}
         </Text>
         <HStack spacing={8}>
-          {account.meters.slice(0, 2).map((m) => (
+          {shown.map((m) => (
             <MeterGauge key={m.label} meter={m} size={size} />
           ))}
         </HStack>
@@ -146,6 +151,15 @@ const UsageWidget = (props: UsageWidgetProps, environment: WidgetEnvironment) =>
               ]}
             />
           </HStack>
+        ) : isDue ? (
+          <Text
+            modifiers={[
+              font({ size: 10 }),
+              foregroundStyle({ type: 'hierarchical', style: 'secondary' }),
+            ]}
+          >
+            {props.dueLabel}
+          </Text>
         ) : null}
       </VStack>
     );

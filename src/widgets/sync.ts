@@ -33,8 +33,8 @@ function toWidgetMeter(m: Meter, t: typeof translate): WidgetMeter {
 
 /**
  * Widget props for one moment: accounts in attention order (as on the overview), each with its
- * two tightest windows. Windows whose reset has passed by `at` read as fresh (0%), so a timeline
- * entry scheduled at a reset shows the quota coming back without the app running.
+ * two tightest windows. Windows whose reset has passed by `at` keep their last confirmed usage and
+ * are marked due, so a timeline entry scheduled at a reset never fabricates a fresh 0%.
  */
 export function widgetProps(
   views: AccountView[],
@@ -49,7 +49,7 @@ export function widgetProps(
         .map((m) => toWidgetMeter(m, t))
         .map((m) =>
           m.resetsAt !== undefined && m.resetsAt <= at
-            ? { ...m, used: m.used < 0 ? m.used : 0, resetsAt: undefined }
+            ? { ...m, resetsAt: undefined, due: true }
             : m,
         )
         .sort((a, b) => b.used - a.used)
@@ -60,6 +60,7 @@ export function widgetProps(
     accounts,
     emptyText: t('Open AI Usage to add an account.'),
     resetsLabel: t('Resets'),
+    dueLabel: t('Due'),
   };
 }
 

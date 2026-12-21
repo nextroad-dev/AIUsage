@@ -16,7 +16,9 @@ export interface AndroidWidgetMeter {
   level: UsageLevel;
   /** epoch ms of the next reset; omitted when there is no upcoming reset */
   resetsAt?: number;
-  /** short localized countdown, e.g. "2h15m", or "" when there is no reset */
+  /** true when the reset time has passed and these are the last confirmed usage figures */
+  due?: boolean;
+  /** short localized countdown, e.g. "2h15m", the due label once passed, or "" with no reset */
   resetText: string;
 }
 
@@ -33,6 +35,7 @@ export interface AndroidWidgetPayload {
   refreshLabel: string;
   emptyText: string;
   resetsLabel: string;
+  dueLabel: string;
   accounts: AndroidWidgetAccount[];
 }
 
@@ -63,19 +66,22 @@ export function buildAndroidWidgetPayload(
     refreshLabel: t('Refresh'),
     emptyText: props.emptyText,
     resetsLabel: props.resetsLabel,
+    dueLabel: props.dueLabel,
     accounts: props.accounts.map((account) => ({
       name: account.name,
       meters: account.meters.map((meter) => {
         const used = Number.isFinite(meter.used) ? meter.used : -1;
         const resetsAt = meter.resetsAt;
+        const due = meter.due === true || (resetsAt !== undefined && resetsAt <= at);
         return {
           label: meter.label,
           short: meter.short,
           used,
           pctText: used < 0 ? '—' : `${Math.round(used * 100)}%`,
           level: used < 0 ? 'unknown' : level(used),
-          ...(resetsAt !== undefined ? { resetsAt } : {}),
-          resetText: shortReset(resetsAt, at, t),
+          ...(resetsAt !== undefined && !due ? { resetsAt } : {}),
+          ...(due ? { due: true } : {}),
+          resetText: due ? props.dueLabel : shortReset(resetsAt, at, t),
         };
       }),
     })),
