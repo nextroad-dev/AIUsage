@@ -23,6 +23,19 @@ describe('refresh summary', () => {
     ).toEqual({ kind: 'ok', updated: 2 });
   });
 
+  it('ignores accounts skipped as legacy or paused', () => {
+    expect(
+      summarizeOutcomes(
+        {
+          a: ok,
+          b: { type: 'skipped', reason: 'paused' },
+          c: { type: 'skipped', reason: 'legacy-account' },
+        },
+        views,
+      ),
+    ).toEqual({ kind: 'ok', updated: 1 });
+  });
+
   it('names each failed account (relays by their site name) with its reason', () => {
     expect(
       summarizeOutcomes(

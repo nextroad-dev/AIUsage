@@ -13,9 +13,9 @@ export function accountName(v: AccountView): string {
 }
 
 /**
- * Successes and failures of one refresh. Accounts skipped as legacy or read-only are neither: they
- * were never meant to refresh. A failure keeps the account's name and the short, translatable
- * reason the refresh recorded.
+ * Successes and failures of one refresh. Accounts skipped as legacy, read-only or paused are
+ * neither: they were never meant to refresh. A failure keeps the account's name and the short,
+ * translatable reason the refresh recorded.
  */
 export function summarizeOutcomes(
   outcomes: Record<string, RefreshOutcome>,

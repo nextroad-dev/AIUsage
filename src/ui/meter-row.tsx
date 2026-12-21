@@ -3,13 +3,21 @@ import { StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
 import { Spacing } from '@/constants/theme';
+import { applySpendCap, meterKey } from '@/alerts/evaluate';
 import { elapsedFraction, level, usedFraction } from '@/core/meter-utils';
 import type { Meter } from '@/core/types';
 import { useT } from '@/i18n';
 import type { AccountView } from '@/data/summary';
 import { usePreferences } from '@/providers/preferences';
 import { useTheme } from '@/hooks/use-theme';
-import { forecastText, meterTitle, resetShort, resetText, useLevelColor } from '@/ui/meter-text';
+import {
+  burnSummaryText,
+  forecastText,
+  meterTitle,
+  resetShort,
+  resetText,
+  useLevelColor,
+} from '@/ui/meter-text';
 import { windowFor, WindowBar } from '@/ui/window-bar';
 import { Notice } from '@/ui/notice';
 
@@ -30,25 +38,34 @@ export function MeterRow({
 }) {
   const t = useT();
   const theme = useTheme();
-  const forecast = view ? forecastText(view, meter, now, t) : undefined;
-  const color = useLevelColor(level(usedFraction(meter)));
-  const reset = resetText(meter, now, t);
-  const window = windowFor(meter, t);
-  if (compact) return <CompactMeterRow meter={meter} now={now} forecast={forecast} color={color} />;
+  const effective = applySpendCap(meter, view?.spendCaps?.[meterKey(meter)]);
+  const forecast = view ? forecastText(view, effective, now, t) : undefined;
+  const burn = view && !compact ? burnSummaryText(view, effective, t) : undefined;
+  const color = useLevelColor(level(usedFraction(effective)));
+  const reset = resetText(effective, now, t);
+  const window = windowFor(effective, t);
+  if (compact) {
+    return <CompactMeterRow meter={effective} now={now} forecast={forecast} color={color} />;
+  }
   return (
     <View style={styles.row}>
-      <ThemedText type="smallBold">{meterTitle(meter, t)}</ThemedText>
+      <ThemedText type="smallBold">{meterTitle(effective, t)}</ThemedText>
       <WindowBar
         fraction={window.fraction}
         color={color}
         used={window.used}
         remaining={window.remaining}
         label={window.label}
-        pace={elapsedFraction(meter, now)}
+        pace={elapsedFraction(effective, now)}
       />
       {reset ? (
         <ThemedText type="small" themeColor="textSecondary" style={styles.number}>
           {reset}
+        </ThemedText>
+      ) : null}
+      {burn ? (
+        <ThemedText type="small" themeColor="textSecondary" style={styles.number}>
+          {burn}
         </ThemedText>
       ) : null}
       {forecast ? <Notice color={theme.warn}>{forecast}</Notice> : null}

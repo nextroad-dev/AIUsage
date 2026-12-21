@@ -1,7 +1,13 @@
-import { daysUntil, formatCountdown, formatDate, formatNumber } from '@/core/format';
+import {
+  daysUntil,
+  formatAmount,
+  formatCountdown,
+  formatDate,
+  formatNumber,
+} from '@/core/format';
 import { countdown, cycleKey, usedFraction } from '@/core/meter-utils';
 import type { Meter } from '@/core/types';
-import { deriveStatus, type AccountView } from '@/data/summary';
+import { deriveStatus, effectiveRenewalAt, type AccountView } from '@/data/summary';
 import type { AlertKind, AlertRule } from '@/db/repos';
 import { t } from '@/i18n';
 
@@ -14,6 +20,8 @@ export interface AlertSettings {
   windowReset: boolean;
   /** notify when a Codex weekly window restarts well before its scheduled reset */
   earlyReset: boolean;
+  /** warn when the current pace empties a window before it resets */
+  paceExhaust: boolean;
   /** remind before a paid plan renews or ends */
   renewal: { enabled: boolean; days: number };
   backgroundRefresh: boolean;
@@ -25,6 +33,7 @@ export const DEFAULT_ALERT_SETTINGS: AlertSettings = {
   authExpired: true,
   windowReset: true,
   earlyReset: true,
+  paceExhaust: false,
   renewal: { enabled: true, days: 3 },
   backgroundRefresh: true,
 };
@@ -44,6 +53,7 @@ export function mergeAlertSettings(
     authExpired: s.authExpired ?? DEFAULT_ALERT_SETTINGS.authExpired,
     windowReset: s.windowReset ?? DEFAULT_ALERT_SETTINGS.windowReset,
     earlyReset: s.earlyReset ?? DEFAULT_ALERT_SETTINGS.earlyReset,
+    paceExhaust: s.paceExhaust ?? DEFAULT_ALERT_SETTINGS.paceExhaust,
     renewal: { ...DEFAULT_ALERT_SETTINGS.renewal, ...s.renewal },
     backgroundRefresh: s.backgroundRefresh ?? DEFAULT_ALERT_SETTINGS.backgroundRefresh,
   };
@@ -69,20 +79,55 @@ export interface AlertEvent {
 export const meterKey = (m: Meter): string =>
   `${m.id}${m.scope.type === 'model' ? `:${m.scope.name}` : ''}`;
 
+function ruleFor(
+  rules: AlertRule[],
+  accountId: string,
+  m: Meter,
+  kind: AlertRule['kind'],
+): AlertRule | undefined {
+  const model = m.scope.type === 'model' ? m.scope.name : undefined;
+  return rules.find(
+    (r) =>
+      r.accountId === accountId &&
+      r.kind === kind &&
+      r.meterId === m.id &&
+      r.model === model,
+  );
+}
+
 /** per-meter override: matches by account + meter id + model */
 export function overrideFor(
   rules: AlertRule[],
   accountId: string,
   m: Meter,
 ): AlertRule | undefined {
-  const model = m.scope.type === 'model' ? m.scope.name : undefined;
-  return rules.find(
-    (r) =>
-      r.accountId === accountId &&
-      r.kind === 'usage-over' &&
-      r.meterId === m.id &&
-      r.model === model,
-  );
+  return ruleFor(rules, accountId, m, 'usage-over');
+}
+
+/** per-meter low balance threshold rule */
+export function balanceLowRuleFor(
+  rules: AlertRule[],
+  accountId: string,
+  m: Meter,
+): AlertRule | undefined {
+  return ruleFor(rules, accountId, m, 'balance-low');
+}
+
+/** per-meter spend budget rule for unlimited amount meters */
+export function spendCapRuleFor(
+  rules: AlertRule[],
+  accountId: string,
+  m: Meter,
+): AlertRule | undefined {
+  return ruleFor(rules, accountId, m, 'spend-over');
+}
+
+/** Renders an unlimited spend meter as a limited one when the user set a budget for it. */
+export function applySpendCap(m: Meter, cap?: number): Meter {
+  if (m.kind.type === 'amount' && m.kind.limit === undefined && cap && cap > 0) {
+    return { ...m, kind: { ...m.kind, limit: cap } };
+  }
+  return m;
 }
 
 export type OverrideChoice = 'default' | 'off' | number;
@@ -112,6 +157,17 @@ function meterName(m: Meter): string {
     : t(m.label);
 }
 
+function localDateKey(d: Date | number): string {
+  const date = typeof d === 'number' ? new Date(d) : d;
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(
+    date.getDate(),
+  ).padStart(2, '0')}`;
+}
+
+function monthKey(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
 /**
  * Pure rule evaluation: which alerts are due for these accounts right now? De-duplication
  * (once per reset cycle) is applied by the dispatcher using ruleId + cycleKey.
@@ -128,6 +184,7 @@ export function evaluateAlerts(input: {
 
   for (const v of views) {
     if (v.source === 'legacy') continue;
+    if (v.paused) continue;
     const name = displayName(v);
 
     if (settings.authExpired && deriveStatus(v).kind === 'authExpired') {
@@ -143,8 +200,8 @@ export function evaluateAlerts(input: {
     }
 
     // --- paid plan renews or ends soon ---
-    const renewsAt = v.snapshot?.renewsAt ? Date.parse(v.snapshot.renewsAt) : NaN;
-    if (settings.renewal.enabled && Number.isFinite(renewsAt) && renewsAt > now.getTime()) {
+    const renewsAt = effectiveRenewalAt(v);
+    if (settings.renewal.enabled && renewsAt !== undefined && renewsAt > now.getTime()) {
       const days = daysUntil(renewsAt, now.getTime());
       if (days <= settings.renewal.days) {
         events.push({
@@ -162,12 +219,53 @@ export function evaluateAlerts(input: {
     }
 
     for (const m of v.snapshot?.meters ?? []) {
+      const key = meterKey(m);
+
+      // --- balance low: once per local day while below the user's threshold ---
+      if (m.kind.type === 'balance') {
+        const rule = balanceLowRuleFor(overrides, v.account.id, m);
+        if (rule?.enabled && m.kind.value <= rule.threshold) {
+          events.push({
+            ruleId: `${v.account.id}|${key}|balance-low`,
+            cycleKey: `${v.account.id}:${key}:low:${localDateKey(now)}`,
+            kind: 'balance-low',
+            accountId: v.account.id,
+            title: t('{meter} is low', { meter: meterName(m) }),
+            body: t('{name}: {remaining} left (below {threshold}).', {
+              name,
+              remaining: formatAmount(m.kind.value, m.kind.unit),
+              threshold: formatAmount(rule.threshold, m.kind.unit),
+            }),
+          });
+        }
+        continue;
+      }
+
+      // --- unlimited spend meter reaches the user's budget ---
+      if (m.kind.type === 'amount' && m.kind.limit === undefined) {
+        const rule = spendCapRuleFor(overrides, v.account.id, m);
+        if (rule?.enabled && m.kind.used >= rule.threshold) {
+          events.push({
+            ruleId: `${v.account.id}|${key}|spend-over`,
+            cycleKey: `${v.account.id}:${key}:cap:${m.resetsAt ?? monthKey(now)}:${rule.threshold}`,
+            kind: 'spend-over',
+            accountId: v.account.id,
+            title: t('{meter} reached budget', { meter: meterName(m) }),
+            body: t('{name}: spent {used} of {limit}.', {
+              name,
+              used: formatAmount(m.kind.used, m.kind.unit),
+              limit: formatAmount(rule.threshold, m.kind.unit),
+            }),
+          });
+        }
+        continue;
+      }
+
       const f = usedFraction(m);
       if (f === undefined) continue;
       const cd = countdown(m.resetsAt, now);
       // A snapshot whose reset time has passed describes the previous cycle; don't alert on it.
       if (cd?.elapsed && v.source === 'auto') continue;
-      const key = meterKey(m);
       const ov = overrideFor(overrides, v.account.id, m);
 
       // --- usage over threshold ---
@@ -189,6 +287,33 @@ export function evaluateAlerts(input: {
                 ? t('{name}: resets in {time}.', { name, time: formatCountdown(cd.label) })
                 : name,
             alsoMarkFired: crossed.slice(0, -1).map((th) => ({ ruleId: idOf(th), cycleKey: ck })),
+          });
+        }
+      }
+
+      // --- pace will exhaust this window before it resets ---
+      const forecast = v.forecasts?.[key];
+      const forecastAt = forecast?.kind === 'measured' ? forecast.at : undefined;
+      if (
+        settings.paceExhaust &&
+        !(ov && !ov.enabled) &&
+        f < USED_UP &&
+        typeof forecastAt === 'number' &&
+        Number.isFinite(forecastAt) &&
+        forecastAt > now.getTime()
+      ) {
+        const c = countdown(new Date(forecastAt).toISOString(), now);
+        if (c && !c.elapsed) {
+          events.push({
+            ruleId: `${v.account.id}|${key}|pace-exhaust`,
+            cycleKey: cycleKey(v.account.id, m),
+            kind: 'pace-exhaust',
+            accountId: v.account.id,
+            title: t('{meter} running fast', { meter: meterName(m) }),
+            body: t('{name}: runs out in {time} at this pace.', {
+              name,
+              time: formatCountdown(c.label),
+            }),
           });
         }
       }

@@ -21,6 +21,7 @@ import {
   RELAY_TYPE_NAMES,
   type RelayInspection,
 } from '@/providers/relay/inspect';
+import { setRelayMeta } from '@/providers/relay/meta';
 import { Button, Field } from '@/ui/controls';
 import { unlimitedKeyHint } from '@/ui/relay-hints';
 import { haptics } from '@/ui/haptics';
@@ -39,6 +40,7 @@ export default function AddRelayScreen() {
   const t = useT();
   const [baseUrl, setBaseUrl] = useState('');
   const [apiKey, setApiKey] = useState('');
+  const [userId, setUserId] = useState('');
   const [name, setName] = useState('');
   const [inspecting, setInspecting] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -71,7 +73,12 @@ export default function AddRelayScreen() {
     setError(undefined);
     setResult(undefined);
     try {
-      const r = await inspectProvider({ baseUrl: url, apiKey, fetch: (...a) => fetch(...a) });
+      const r = await inspectProvider({
+        baseUrl: url,
+        apiKey,
+        userId: userId.trim() || undefined,
+        fetch: (...a) => fetch(...a),
+      });
       if (id !== run.current) return;
       setResult(r);
       setName(r.provider.name);
@@ -108,12 +115,19 @@ export default function AddRelayScreen() {
           key: apiKey.trim(),
           baseUrl: result.provider.baseUrl,
           adapter: result.adapter,
+          userId: userId.trim() || undefined,
         },
       );
       added = true;
       await services.repos.snapshots.save(
         relaySnapshot(id, result.billing, result.adapter, new Date()),
       );
+      await setRelayMeta(services.repos, id, {
+        type: result.adapter,
+        version: result.provider.version,
+        latencyMs: result.latencyMs,
+        checkedAt: Date.now(),
+      });
       await services.repos.health.recordSuccess(id, Date.now());
       await qc.invalidateQueries({ queryKey: keys.views });
       haptics.success();
@@ -165,6 +179,20 @@ export default function AddRelayScreen() {
         editable={!inspecting && !saving}
         hint={t('Stored in the device Keychain and sent only to this address.')}
       />
+      <Field
+        label={t('User ID (optional)')}
+        value={userId}
+        onChangeText={(v) => {
+          setUserId(v);
+          inputsChanged();
+        }}
+        placeholder={t('For account-wide balance')}
+        keyboardType="number-pad"
+        editable={!inspecting && !saving}
+        hint={t(
+          'Optional. Pair a System Access Token with your User ID on New API / One API to read total account balance.',
+        )}
+      />
       <Button
         title={t('Detect')}
         kind={result ? 'secondary' : 'primary'}
@@ -185,6 +213,7 @@ export default function AddRelayScreen() {
                     : RELAY_TYPE_NAMES[result.provider.type],
                   result.provider.version,
                   result.provider.baseUrl.replace(/^https?:\/\//, ''),
+                  result.latencyMs !== undefined ? `${result.latencyMs} ms` : undefined,
                 ]
                   .filter(Boolean)
                   .join('  ')}

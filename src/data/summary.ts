@@ -1,9 +1,10 @@
-import type { ExhaustionForecast } from '@/core/forecast';
+import type { BalanceBurnStats, ExhaustionForecast } from '@/core/forecast';
 import { usedFraction } from '@/core/meter-utils';
 import type { UsageSnapshot } from '@/core/types';
-import type { Price } from '@/data/prices';
+import { monthlyEquivalent, type Price } from '@/data/prices';
 import type { Account, Health } from '@/db/repos';
 import type { ProviderMeta } from '@/providers/registry';
+import type { RelayMeta } from '@/providers/relay/meta';
 
 export interface AccountView {
   account: Account;
@@ -16,6 +17,16 @@ export interface AccountView {
   favorite?: boolean;
   /** Exhaustion risk for each meter in its current reset cycle */
   forecasts?: Record<string, ExhaustionForecast>;
+  /** burn-down stats per meter key for balances and unlimited spend meters */
+  burnStats?: Record<string, BalanceBurnStats>;
+  /** user-set budget limits per meter key for unlimited spend meters */
+  spendCaps?: Record<string, number>;
+  /** user-entered plan renewal date when the provider does not report one */
+  manualRenewsAt?: string;
+  /** API relays only: non-secret diagnostics from the last recognised refresh */
+  relayMeta?: RelayMeta;
+  /** paused accounts sort last and get no alerts */
+  paused?: boolean;
 }
 
 export type DisplayKind =
@@ -75,6 +86,7 @@ export function sortViews(views: AccountView[]): AccountView[] {
  */
 export function orderViews(views: AccountView[]): AccountView[] {
   const rank = (v: AccountView) => {
+    if (v.paused) return 3;
     const s = deriveStatus(v).kind;
     return s === 'authExpired' ? 0 : s === 'error' || s === 'unsupported' ? 1 : 2;
   };
@@ -84,6 +96,12 @@ export function orderViews(views: AccountView[]): AccountView[] {
       a.account.sortOrder - b.account.sortOrder ||
       a.account.createdAt - b.account.createdAt,
   );
+}
+
+/** The renewal/end time reported by the provider, or the user's manual date when absent. */
+export function effectiveRenewalAt(v: AccountView): number | undefined {
+  const at = Date.parse(v.snapshot?.renewsAt ?? v.manualRenewsAt ?? '');
+  return Number.isFinite(at) ? at : undefined;
 }
 
 /** When any automatic account last fetched successfully (epoch ms). */
@@ -102,7 +120,7 @@ export function subscriptionTotals(views: AccountView[]): Record<string, number>
   const out: Record<string, number> = {};
   for (const v of views) {
     const cfg = v.account.manual;
-    const amount = v.price?.amount ?? cfg?.priceMonthly;
+    const amount = v.price ? monthlyEquivalent(v.price) : cfg?.priceMonthly;
     if (amount) {
       const c = v.price?.currency ?? cfg?.currency ?? 'USD';
       out[c] = (out[c] ?? 0) + amount;
@@ -118,8 +136,9 @@ export function nextRenewal(
 ): { view: AccountView; at: number } | undefined {
   let best: { view: AccountView; at: number } | undefined;
   for (const v of views) {
-    const at = v.snapshot?.renewsAt ? Date.parse(v.snapshot.renewsAt) : NaN;
-    if (!Number.isFinite(at) || at < now.getTime()) continue;
+    if (v.paused) continue;
+    const at = effectiveRenewalAt(v);
+    if (at === undefined || at < now.getTime()) continue;
     if (!best || at < best.at) best = { view: v, at };
   }
   return best;

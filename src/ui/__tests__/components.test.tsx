@@ -162,6 +162,17 @@ describe('AccountCard', () => {
     expect(onPress).toHaveBeenCalled();
   });
 
+  it('marks paused accounts and dims the card', async () => {
+    await render(
+      <AccountCard
+        view={view({ paused: true, snapshot: snapshot([pct('weekly', 30)]) })}
+        now={NOW}
+        onPress={() => {}}
+      />,
+    );
+    expect(screen.getByText('Paused')).toBeTruthy();
+  });
+
   it('renders in Chinese', async () => {
     setLocale('zh');
     try {
@@ -315,5 +326,39 @@ describe('AccountCard plan', () => {
     );
     expect(screen.getByText('Work')).toBeTruthy();
     expect(screen.getByText('Plus')).toBeTruthy();
+  });
+});
+
+describe('AccountCard folding', () => {
+  it('shows the three most constrained meters and expands all inline without navigating', async () => {
+    const onPress = jest.fn();
+    const meters = [
+      pct('weekly', 10, undefined, 'low'),
+      pct('weekly', 80, undefined, 'high-a'),
+      pct('weekly', 30, undefined, 'lower'),
+      pct('weekly', 55, undefined, 'middle'),
+      pct('weekly', 80, undefined, 'high-b'),
+    ];
+    await render(
+      <AccountCard view={view({ snapshot: snapshot(meters) })} now={NOW} onPress={onPress} />,
+    );
+    // top three by used fraction: both 80% meters in original order, then 55%
+    expect(screen.getByText('Weekly (high-a)')).toBeTruthy();
+    expect(screen.getByText('Weekly (high-b)')).toBeTruthy();
+    expect(screen.getByText('Weekly (middle)')).toBeTruthy();
+    expect(screen.queryByText('Weekly (low)')).toBeNull();
+    expect(screen.queryByText('Weekly (lower)')).toBeNull();
+    expect(screen.getByText('+2 more')).toBeTruthy();
+
+    await fireEvent.press(screen.getByText('+2 more'));
+    expect(onPress).not.toHaveBeenCalled();
+    expect(screen.getByText('Weekly (low)')).toBeTruthy();
+    expect(screen.getByText('Weekly (lower)')).toBeTruthy();
+    expect(screen.getByText('Show less')).toBeTruthy();
+
+    await fireEvent.press(screen.getByText('Show less'));
+    expect(onPress).not.toHaveBeenCalled();
+    expect(screen.queryByText('Weekly (low)')).toBeNull();
+    expect(screen.getByText('+2 more')).toBeTruthy();
   });
 });

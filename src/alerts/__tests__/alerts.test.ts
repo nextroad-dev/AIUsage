@@ -1,9 +1,12 @@
 import { dispatchAlerts, type Notifier } from '@/alerts/dispatch';
 import {
+  applySpendCap,
+  balanceLowRuleFor,
   choiceFor,
   DEFAULT_ALERT_SETTINGS,
   evaluateAlerts,
   mergeAlertSettings,
+  spendCapRuleFor,
   type AlertEvent,
   type AlertSettings,
 } from '@/alerts/evaluate';
@@ -73,6 +76,8 @@ describe('mergeAlertSettings', () => {
       'resetSoon',
     );
     expect(mergeAlertSettings({ enabled: false }).enabled).toBe(false);
+    expect(DEFAULT_ALERT_SETTINGS.paceExhaust).toBe(false);
+    expect(mergeAlertSettings({ paceExhaust: true }).paceExhaust).toBe(true);
   });
 });
 
@@ -247,6 +252,250 @@ describe('renewal-soon rule', () => {
     expect(renewals(withRenewal(5))).toEqual([]);
     expect(renewals(withRenewal(5), { renewal: { enabled: true, days: 7 } })).toHaveLength(1);
     expect(renewals(withRenewal(1), { renewal: { enabled: false, days: 3 } })).toEqual([]);
+  });
+});
+
+describe('balance-low rule', () => {
+  const balance = (value: number, unit = 'USD', model?: string): Meter => ({
+    id: 'credits',
+    label: 'Credits',
+    kind: { type: 'balance', value, unit },
+    scope: model ? { type: 'model', name: model } : { type: 'overall' },
+  });
+  const rule = (over: Partial<AlertRule> = {}): AlertRule => ({
+    id: 'r',
+    accountId: 'a',
+    meterId: 'credits',
+    kind: 'balance-low',
+    threshold: 5,
+    enabled: true,
+    ...over,
+  });
+  const lowEvents = (views: AccountView[], rules: AlertRule[]) =>
+    run(views, {}, rules).filter((e) => e.kind === 'balance-low');
+
+  it('fires while the balance is at or below the enabled rule threshold, once per local day', () => {
+    const [e] = lowEvents([view([balance(3)])], [rule()]);
+    expect(e.kind).toBe('balance-low');
+    expect(e.title).toBe('Credits is low');
+    expect(e.body).toBe('GLM (Work): $3.00 left (below $5.00).');
+    expect(e.ruleId).toBe('a|credits|balance-low');
+    expect(e.cycleKey).toBe(
+      `a:credits:low:${NOW.getFullYear()}-${String(NOW.getMonth() + 1).padStart(2, '0')}-${String(
+        NOW.getDate(),
+      ).padStart(2, '0')}`,
+    );
+    expect(lowEvents([view([balance(5)])], [rule()])).toHaveLength(1);
+  });
+
+  it('stays quiet without a rule, above the threshold, or when disabled', () => {
+    expect(lowEvents([view([balance(1)])], [])).toEqual([]);
+    expect(lowEvents([view([balance(6)])], [rule()])).toEqual([]);
+    expect(lowEvents([view([balance(1)])], [rule({ enabled: false })])).toEqual([]);
+    expect(
+      balanceLowRuleFor([rule({ id: 'x', kind: 'usage-over' })], 'a', balance(1)),
+    ).toBeUndefined();
+  });
+
+  it('matches the model scope in the rule and meter key', () => {
+    const m = balance(1, 'credits', 'opus');
+    const matched = balanceLowRuleFor([rule({ model: 'opus' })], 'a', m);
+    expect(matched?.threshold).toBe(5);
+    expect(balanceLowRuleFor([rule({ model: 'sonnet' })], 'a', m)).toBeUndefined();
+    const [e] = lowEvents([view([m])], [rule({ model: 'opus', threshold: 2 })]);
+    expect(e.title).toBe('Credits (opus) is low');
+    expect(e.body).toBe('GLM (Work): 1 credits left (below 2 credits).');
+  });
+});
+
+describe('spend-over rule', () => {
+  const spend = (used: number, resetsAt?: string): Meter => ({
+    id: 'spend',
+    label: 'Spend',
+    kind: { type: 'amount', used, unit: 'USD' },
+    scope: { type: 'overall' },
+    resetsAt,
+  });
+  const rule = (over: Partial<AlertRule> = {}): AlertRule => ({
+    id: 'r',
+    accountId: 'a',
+    meterId: 'spend',
+    kind: 'spend-over',
+    threshold: 10,
+    enabled: true,
+    ...over,
+  });
+  const capEvents = (views: AccountView[], rules: AlertRule[]) =>
+    run(views, {}, rules).filter((e) => e.kind === 'spend-over');
+
+  it('fires when unlimited spend reaches the budget, keyed by reset cycle and threshold', () => {
+    const resetsAt = inHours(48);
+    const [e] = capEvents([view([spend(12, resetsAt)])], [rule()]);
+    expect(e.kind).toBe('spend-over');
+    expect(e.title).toBe('Spend reached budget');
+    expect(e.body).toBe('GLM (Work): spent $12.00 of $10.00.');
+    expect(e.ruleId).toBe('a|spend|spend-over');
+    expect(e.cycleKey).toBe(`a:spend:cap:${resetsAt}:10`);
+    expect(capEvents([view([spend(10, resetsAt)])], [rule()])).toHaveLength(1);
+  });
+
+  it('falls back to the local month when the meter has no reset time', () => {
+    const [e] = capEvents([view([spend(20)])], [rule()]);
+    expect(e.cycleKey).toBe(
+      `a:spend:cap:${NOW.getFullYear()}-${String(NOW.getMonth() + 1).padStart(2, '0')}:10`,
+    );
+  });
+
+  it('stays quiet below the budget, without a rule, when disabled, or for limited meters', () => {
+    expect(capEvents([view([spend(9)])], [rule()])).toEqual([]);
+    expect(capEvents([view([spend(20)])], [])).toEqual([]);
+    expect(capEvents([view([spend(20)])], [rule({ enabled: false })])).toEqual([]);
+    const limited: Meter = {
+      id: 'spend',
+      label: 'Spend',
+      kind: { type: 'amount', used: 12, limit: 20, unit: 'USD' },
+      scope: { type: 'overall' },
+    };
+    expect(capEvents([view([limited])], [rule()])).toEqual([]);
+    expect(spendCapRuleFor([rule({ kind: 'usage-over' })], 'a', spend(1))).toBeUndefined();
+  });
+
+  it('applySpendCap only fills in a missing limit for unlimited amount meters', () => {
+    const unlimited = spend(4);
+    const capped = applySpendCap(unlimited, 25);
+    expect(capped).toEqual({
+      ...unlimited,
+      kind: { type: 'amount', used: 4, limit: 25, unit: 'USD' },
+    });
+    expect(unlimited.kind).toEqual({ type: 'amount', used: 4, unit: 'USD' });
+    expect(applySpendCap(unlimited)).toBe(unlimited);
+    expect(applySpendCap(unlimited, 0)).toBe(unlimited);
+    expect(applySpendCap(unlimited, -5)).toBe(unlimited);
+    const limited: Meter = {
+      ...unlimited,
+      kind: { type: 'amount', used: 4, limit: 10, unit: 'USD' },
+    };
+    expect(applySpendCap(limited, 25)).toBe(limited);
+    expect(applySpendCap(pct('weekly', 50), 25).kind).toEqual({ type: 'percent', used: 50 });
+  });
+});
+
+describe('pace-exhaust rule', () => {
+  const m = pct('weekly', 50, inHours(50));
+  const withForecast = (at: number | undefined): AccountView =>
+    view([m], {
+      forecasts: at === undefined ? undefined : { weekly: { kind: 'measured', at } },
+    });
+
+  it('warns once per reset cycle when a forecast lands before the reset', () => {
+    const [e] = run([withForecast(NOW.getTime() + 2 * 3_600_000)], { paceExhaust: true }).filter(
+      (x) => x.kind === 'pace-exhaust',
+    );
+    expect(e.kind).toBe('pace-exhaust');
+    expect(e.title).toBe('Weekly running fast');
+    expect(e.body).toBe('GLM (Work): runs out in 2h 0m at this pace.');
+    expect(e.ruleId).toBe('a|weekly|pace-exhaust');
+    expect(e.cycleKey).toBe(`a:weekly:${inHours(50)}`);
+  });
+
+  it('is off by default and respects the switch, off overrides and missing/past forecasts', () => {
+    const v = withForecast(NOW.getTime() + 2 * 3_600_000);
+    expect(run([v]).filter((e) => e.kind === 'pace-exhaust')).toEqual([]);
+    const off: AlertRule = {
+      id: 'o',
+      accountId: 'a',
+      meterId: 'weekly',
+      kind: 'usage-over',
+      threshold: 1,
+      enabled: false,
+    };
+    expect(
+      run([v], { paceExhaust: true }, [off]).filter((e) => e.kind === 'pace-exhaust'),
+    ).toEqual([]);
+    expect(run([withForecast(undefined)], { paceExhaust: true })).toEqual([]);
+    expect(run([withForecast(NOW.getTime() - 1)], { paceExhaust: true })).toEqual([]);
+    expect(run([withForecast(Number.NaN)], { paceExhaust: true })).toEqual([]);
+    const possible = view([m], { forecasts: { weekly: { kind: 'possible' } } });
+    expect(run([possible], { paceExhaust: true }).filter((e) => e.kind === 'pace-exhaust')).toEqual(
+      [],
+    );
+  });
+
+  it('does not fire for a used-up window or for a finished cycle', () => {
+    const usedUp = view([pct('weekly', 99.6, inHours(50))], {
+      forecasts: { weekly: { kind: 'measured', at: NOW.getTime() + 2 * 3_600_000 } },
+    });
+    expect(run([usedUp], { paceExhaust: true }).filter((e) => e.kind === 'pace-exhaust')).toEqual(
+      [],
+    );
+    const pastReset = view([pct('weekly', 50, inHours(-1))], {
+      forecasts: { weekly: { kind: 'measured', at: NOW.getTime() + 2 * 3_600_000 } },
+    });
+    expect(
+      run([pastReset], { paceExhaust: true }).filter((e) => e.kind === 'pace-exhaust'),
+    ).toEqual([]);
+  });
+});
+
+describe('paused accounts and manual renewals', () => {
+  const balanceMeter = (value: number): Meter => ({
+    id: 'credits',
+    label: 'Credits',
+    kind: { type: 'balance', value, unit: 'USD' },
+    scope: { type: 'overall' },
+  });
+  const unlimitedSpend = (used: number): Meter => ({
+    id: 'spend',
+    label: 'Spend',
+    kind: { type: 'amount', used, unit: 'USD' },
+    scope: { type: 'overall' },
+  });
+
+  it('skips every alert for paused accounts', () => {
+    const resetsAt = inHours(5);
+    const v = view([pct('weekly', 99, resetsAt), balanceMeter(1), unlimitedSpend(20)], {
+      paused: true,
+      health: { accountId: 'a', failures: 0, statusType: 'authExpired', lastSuccessAt: 1 },
+      forecasts: { weekly: { kind: 'measured', at: NOW.getTime() + 3_600_000 } },
+      snapshot: {
+        providerId: 'zai',
+        accountId: 'a',
+        fetchedAt: NOW.toISOString(),
+        renewsAt: inHours(24),
+        meters: [pct('weekly', 99, resetsAt), balanceMeter(1), unlimitedSpend(20)],
+        status: { type: 'ok' },
+      },
+    });
+    const rules: AlertRule[] = [
+      {
+        id: 'b',
+        accountId: 'a',
+        meterId: 'credits',
+        kind: 'balance-low',
+        threshold: 5,
+        enabled: true,
+      },
+      {
+        id: 's',
+        accountId: 'a',
+        meterId: 'spend',
+        kind: 'spend-over',
+        threshold: 10,
+        enabled: true,
+      },
+    ];
+    expect(run([v], { windowReset: true, paceExhaust: true }, rules)).toEqual([]);
+  });
+
+  it('uses a manual renewal date when the snapshot has none, and ignores paused accounts', () => {
+    const base = view([pct('weekly', 10, inHours(30))]);
+    const manual = { ...base, manualRenewsAt: inHours(48) };
+    const [e] = run([manual]).filter((x) => x.kind === 'renewal-soon');
+    expect(e.cycleKey).toBe(`a:renew:${Date.parse(inHours(48))}`);
+    expect(e.body).toBe('GLM (Work): ends or renews in 2 days.');
+    expect(
+      run([{ ...manual, paused: true }]).filter((x) => x.kind === 'renewal-soon'),
+    ).toEqual([]);
   });
 });
 

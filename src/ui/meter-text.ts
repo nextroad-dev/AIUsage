@@ -1,7 +1,7 @@
-import { daysUntil, formatCountdown, formatDate } from '@/core/format';
+import { daysUntil, formatAmount, formatCountdown, formatDate } from '@/core/format';
 import { countdown } from '@/core/meter-utils';
 import type { Meter } from '@/core/types';
-import type { AccountView } from '@/data/summary';
+import { effectiveRenewalAt, type AccountView } from '@/data/summary';
 import { useTheme } from '@/hooks/use-theme';
 import type { UsageLevel } from '@/core/meter-utils';
 import type { Translator } from '@/i18n';
@@ -51,14 +51,35 @@ export function renewalInfo(
   now: Date,
   t: Translator,
 ): { text: string; soon: boolean } | undefined {
-  const at = view.snapshot?.renewsAt ? Date.parse(view.snapshot.renewsAt) : NaN;
-  if (!Number.isFinite(at) || at < now.getTime()) return undefined;
+  const at = effectiveRenewalAt(view);
+  if (at === undefined || at < now.getTime()) return undefined;
   const days = daysUntil(at, now.getTime());
   const left = days <= 1 ? t('within a day') : t('{n} days left', { n: days });
   return {
     text: t('Plan until {date} ({left})', { date: formatDate(at), left }),
     soon: days <= 7,
   };
+}
+
+/** Quiet burn-down line for a balance or unlimited spend meter: today, daily average, days left. */
+export function burnSummaryText(
+  view: AccountView,
+  m: Meter,
+  t: Translator,
+): string | undefined {
+  const s = view.burnStats?.[keyOf(m)];
+  if (!s) return undefined;
+  const parts: string[] = [];
+  if (s.todayBurn !== undefined && s.todayBurn > 0) {
+    parts.push(t('Today {today}', { today: formatAmount(s.todayBurn, s.unit) }));
+  }
+  if (s.dailyAvg !== undefined && s.dailyAvg > 0) {
+    parts.push(t('Avg {avg}/day', { avg: formatAmount(s.dailyAvg, s.unit) }));
+  }
+  if (s.daysLeft !== undefined && s.daysLeft < 365) {
+    parts.push(t('~{days}d left', { days: Math.max(1, Math.round(s.daysLeft)) }));
+  }
+  return parts.length > 0 ? parts.join(' · ') : undefined;
 }
 
 /** Level colour for a usage share; always paired with the printed figures. */

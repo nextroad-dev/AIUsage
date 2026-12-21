@@ -9,20 +9,20 @@ import { ScreenHeader } from '@/components/screen-header';
 import { ThemedText } from '@/components/themed-text';
 import { Spacing } from '@/constants/theme';
 import { formatAgo, formatAmount, formatDate } from '@/core/format';
+import { convertCurrencyTotals, DEFAULT_CURRENCY_DISPLAY } from '@/data/prices';
+import { lastUpdated, nextRenewal, orderViews, subscriptionTotals } from '@/data/summary';
 import {
-  deriveStatus,
-  lastUpdated,
-  nextRenewal,
-  orderViews,
-  subscriptionTotals,
-} from '@/data/summary';
-import { useAccountViews, useNow, useRefreshAll, useServices } from '@/data/hooks';
+  useAccountViews,
+  useCurrencyDisplay,
+  useNow,
+  useRefreshAll,
+  useServices,
+} from '@/data/hooks';
 import { useTheme } from '@/hooks/use-theme';
 import { useT } from '@/i18n';
 import { AccountCard } from '@/ui/account-card';
 import { AccountCardSkeleton } from '@/ui/account-card-skeleton';
-import { Button, Segmented } from '@/ui/controls';
-import { usedFraction } from '@/core/meter-utils';
+import { Button } from '@/ui/controls';
 import { HeaderButton } from '@/ui/header-button';
 import { RefreshButton } from '@/ui/refresh-button';
 import { summarizeCycle, type RefreshSummary } from '@/data/refresh-summary';
@@ -33,6 +33,11 @@ import { useUpdateNotice } from '@/data/update-check';
 import { ResetChanceLine } from '@/ui/reset-chance-line';
 import { useCodexResetPreference } from '@/data/codex-reset/preferences';
 import { enterFade, enterItem, exitFade, layoutShift } from '@/ui/motion';
+import {
+  filterOverviewViews,
+  OverviewFilterBar,
+  type OverviewFilter,
+} from '@/ui/overview-filter';
 
 export default function OverviewScreen() {
   const router = useRouter();
@@ -42,9 +47,10 @@ export default function OverviewScreen() {
   const resetOdds = useCodexResetPreference();
   const services = useServices();
   const views = useAccountViews();
+  const currencyDisplay = useCurrencyDisplay().data ?? DEFAULT_CURRENCY_DISPLAY;
   const refresh = useRefreshAll();
   const update = useUpdateNotice();
-  const [filter, setFilter] = useState<'all' | 'favorites' | 'attention'>('all');
+  const [filter, setFilter] = useState<OverviewFilter>('all');
   const [notice, setNotice] = useState<RefreshSummary>();
   // only a pull shows the pull spinner; the refresh on open and the header button have their own
   const [pulling, setPulling] = useState(false);
@@ -81,21 +87,12 @@ export default function OverviewScreen() {
 
   // a stable order: problems first, then the user's order (not by usage, so cards don't jump)
   const list = orderViews(views.data ?? []);
-  const filtered = list.filter((v) => {
-    if (filter === 'favorites') return v.favorite;
-    if (filter === 'attention') {
-      const status = deriveStatus(v);
-      return (
-        ['error', 'authExpired', 'unsupported', 'stale'].includes(status.kind) ||
-        (status.lastSuccessAt !== undefined &&
-          now.getTime() - status.lastSuccessAt > 6 * 60 * 60 * 1000) ||
-        (v.snapshot?.meters ?? []).some((m) => (usedFraction(m) ?? 0) >= 0.8)
-      );
-    }
-    return true;
-  });
+  const showFilter = list.length > 0;
+  const filtered = showFilter ? filterOverviewViews(list, filter, now.getTime()) : list;
   const updatedAt = lastUpdated(list);
-  const totals = Object.entries(subscriptionTotals(list));
+  const totalsRecord = subscriptionTotals(list);
+  const totals = Object.entries(totalsRecord);
+  const converted = convertCurrencyTotals(totalsRecord, currencyDisplay);
   const renewal = nextRenewal(list, now);
   const loading = views.isLoading && list.length === 0;
   const empty = list.length === 0 && !views.isLoading;
@@ -148,6 +145,13 @@ export default function OverviewScreen() {
               <ThemedText type="subtitle">
                 {totals.map(([currency, sum]) => formatAmount(sum, currency)).join(' + ')}
               </ThemedText>
+              {converted ? (
+                <ThemedText type="small" themeColor="textSecondary">
+                  {t('Approx. {amount}/mo', {
+                    amount: formatAmount(converted.amount, converted.currency),
+                  })}
+                </ThemedText>
+              ) : null}
             </>
           ) : null}
           {renewal ? (
@@ -174,18 +178,15 @@ export default function OverviewScreen() {
         </Band>
       ) : null}
 
-      {list.length > 0 ? (
-        <Segmented
-          label={t('Filter accounts')}
-          options={[
-            { value: 'all', label: t('All') },
-            { value: 'favorites', label: t('Favorites') },
-            { value: 'attention', label: t('Needs attention') },
-          ]}
+      {showFilter ? (
+        <OverviewFilterBar
+          views={list}
           value={filter}
           onChange={setFilter}
+          nowMs={now.getTime()}
         />
       ) : null}
+
       {list.length > 0 && filtered.length === 0 ? (
         <ThemedText type="small" themeColor="textSecondary">
           {t('No accounts in this view.')}

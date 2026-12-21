@@ -9,6 +9,7 @@ import {
 } from '@/data/summary';
 import { visibleMeters } from '@/core/meter-utils';
 import type { Meter, UsageSnapshot } from '@/core/types';
+import type { Price } from '@/data/prices';
 import type { Health } from '@/db/repos';
 
 const pct = (used: number, resetsAt?: string): Meter => ({
@@ -135,6 +136,28 @@ describe('sorting and totals', () => {
     expect(
       subscriptionTotals([v(20, 'USD'), v(100, 'USD'), v(49, 'CNY'), v(undefined), view('auto')]),
     ).toEqual({ USD: 120, CNY: 49 });
+  });
+
+  it('spreads yearly prices over the twelve months and prefers entered prices', () => {
+    const priced = (price: Price, legacyMonthly?: number) =>
+      view('x', {
+        account: {
+          ...view('x').account,
+          manual: legacyMonthly
+            ? { planName: 'p', priceMonthly: legacyMonthly, currency: 'USD', meters: [] }
+            : undefined,
+        },
+        price,
+      });
+    expect(
+      subscriptionTotals([
+        priced({ amount: 120, currency: 'USD', cycle: 'yearly' }),
+        priced({ amount: 10, currency: 'USD' }),
+        priced({ amount: 99, currency: 'CNY', cycle: 'yearly' }),
+        priced({ amount: 30, currency: 'CNY', cycle: 'monthly' }),
+        priced({ amount: 120, currency: 'USD', cycle: 'yearly' }, 100),
+      ]),
+    ).toEqual({ USD: 30, CNY: 38.25 });
   });
 
   it('hides empty add-on quotas but never the only meter of an account', () => {

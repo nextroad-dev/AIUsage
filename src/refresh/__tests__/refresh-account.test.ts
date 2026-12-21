@@ -1,7 +1,10 @@
 import { CredentialManager } from '@/authkit/refresh';
 import { CredentialStore, memoryKv } from '@/authkit/secure';
+import { setAccountPaused } from '@/data/prices';
 import { migrate } from '@/db/migrations';
 import { createRepos } from '@/db/repos';
+import { parseCustomSpecJson, setCustomSpec } from '@/providers/custom-spec';
+import { getRelayMeta } from '@/providers/relay/meta';
 import {
   loadSnapshot,
   refreshAccount,
@@ -139,6 +142,70 @@ describe('refreshAccount', () => {
     expect(await refreshAccount(s.deps, 'c')).toMatchObject({ type: 'failed', kind: 'no-plugin' });
     expect((await s.repos.health.get('c'))?.statusType).toBe('unsupported');
   });
+
+  it('refreshes custom-spec accounts with their stored declarative spec', async () => {
+    const url = 'https://api.example.com/v1/balance';
+    const s = await setup({ [url]: { json: { data: { balance: 7 } } } });
+    await s.add('c', 'custom-spec');
+    const parsed = parseCustomSpecJson(
+      JSON.stringify({
+        auth: { type: 'bearer' },
+        requests: [{ name: 'balance', url }],
+        meters: [
+          {
+            id: 'balance',
+            label: 'Balance',
+            kind: 'balance',
+            from: 'balance',
+            value: 'data.balance',
+            unit: 'USD',
+          },
+        ],
+      }),
+    );
+    if (!parsed.ok) throw new Error(parsed.error);
+    await setCustomSpec(s.repos, 'c', parsed.spec);
+
+    expect((await refreshAccount(s.deps, 'c')).type).toBe('ok');
+    const snapshot = await s.repos.snapshots.latest('c', 'custom-spec');
+    expect(snapshot?.meters[0].kind).toEqual({ type: 'balance', value: 7, unit: 'USD' });
+    expect(s.f.calls[0].headers.Authorization).toBe('Bearer k');
+  });
+
+  it('records relay diagnostics after a successful relay refresh', async () => {
+    const base = 'https://relay.example.com';
+    const s = await setup({
+      [`${base}/api/status`]: {
+        json: { data: { system_name: 'Relay Site', version: 'v1.2.3', quota_per_unit: 500_000 } },
+      },
+      [`${base}/api/usage/token/`]: {
+        json: {
+          data: {
+            object: 'token_usage',
+            total_granted: 1_000_000,
+            total_used: 0,
+            total_available: 1_000_000,
+            unlimited_quota: false,
+          },
+        },
+      },
+    });
+    await s.add('r', 'relay');
+    await s.store.save('r', {
+      type: 'apiKey',
+      key: 'sk-relay',
+      baseUrl: base,
+      adapter: 'new-api',
+    });
+
+    expect((await refreshAccount(s.deps, 'r')).type).toBe('ok');
+    expect(await getRelayMeta(s.repos, 'r')).toEqual({
+      type: 'new-api',
+      version: 'v1.2.3',
+      latencyMs: expect.any(Number),
+      checkedAt: NOW.getTime(),
+    });
+  });
 });
 
 describe('refreshAll / loadSnapshot', () => {
@@ -153,6 +220,22 @@ describe('refreshAll / loadSnapshot', () => {
     const out = await refreshAll(s.deps);
     expect(out.p.type).toBe('failed');
     expect(out.o.type).toBe('ok');
+  });
+
+  it('skips paused accounts in refreshAll, while a forced single refresh still works', async () => {
+    const s = await setup({ [POE]: { json: { current_point_balance: 1 } } });
+    await s.add('a', 'poe');
+    await s.add('b', 'poe');
+    await setAccountPaused(s.repos, 'a', true);
+    const out = await refreshAll(s.deps, { force: true });
+    expect(out.a).toEqual({ type: 'skipped', reason: 'paused' });
+    expect(out.b.type).toBe('ok');
+    expect(await s.repos.snapshots.latest('a', 'poe')).toBeNull();
+    expect(await s.repos.snapshots.latest('b', 'poe')).not.toBeNull();
+    const calls = s.f.calls.length;
+    expect((await refreshAccount(s.deps, 'a', { force: true })).type).toBe('ok');
+    expect(s.f.calls.length).toBeGreaterThan(calls);
+    expect(await s.repos.snapshots.latest('a', 'poe')).not.toBeNull();
   });
 
   it('reconstructs read-only manual history and reads stored snapshots for automatic accounts', async () => {

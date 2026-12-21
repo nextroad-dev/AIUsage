@@ -8,9 +8,8 @@ import { Screen } from '@/components/screen';
 import { ThemedText } from '@/components/themed-text';
 import { Spacing } from '@/constants/theme';
 import { formatAgo, formatPlan } from '@/core/format';
-import { usedFraction, visibleMeters } from '@/core/meter-utils';
+import { visibleMeters } from '@/core/meter-utils';
 import type { Meter } from '@/core/types';
-import { choiceFor, type OverrideChoice } from '@/alerts/evaluate';
 import {
   useAccountActions,
   useAccountView,
@@ -20,10 +19,11 @@ import {
 } from '@/data/hooks';
 import { deriveStatus, type AccountView } from '@/data/summary';
 import { useT } from '@/i18n';
-import type { Price } from '@/data/prices';
 import { useTheme } from '@/hooks/use-theme';
-import { meterTitle, renewalInfo } from '@/ui/account-card';
-import { Button, Field, Segmented } from '@/ui/controls';
+import { isConnectableProvider } from '@/providers/registry';
+import { AccountAlertsSection } from '@/ui/account-alerts-section';
+import { renewalInfo } from '@/ui/account-card';
+import { Button, Field } from '@/ui/controls';
 import { haptics } from '@/ui/haptics';
 import { MeterRow } from '@/ui/meter-row';
 import { unlimitedKeyHint } from '@/ui/relay-hints';
@@ -37,100 +37,9 @@ import { CodexResetSection } from '@/ui/codex-reset-section';
 import { useRefreshCodexReset } from '@/data/codex-reset/hooks';
 import { Notice } from '@/ui/notice';
 import { MeterHistory } from '@/ui/meter-history';
+import { SubscriptionSection } from '@/ui/subscription-section';
 
 const keyOf = (m: Meter) => `${m.id}:${m.scope.type === 'model' ? m.scope.name : ''}`;
-
-function AlertChoices({ accountId, meters }: { accountId: string; meters: Meter[] }) {
-  const { rules, set } = useAlertOverrides(accountId);
-  const t = useT();
-  const withRatio = meters.filter((m) => usedFraction(m) !== undefined);
-  if (withRatio.length === 0) return null;
-  const options: { value: OverrideChoice; label: string }[] = [
-    { value: 'default', label: t('Default') },
-    { value: 'off', label: t('Off') },
-    ...[0.7, 0.8, 0.9, 0.95].map((v) => ({
-      value: v as OverrideChoice,
-      label: `${Math.round(v * 100)}%`,
-    })),
-  ];
-  return (
-    <Section title={t('Alerts')}>
-      {withRatio.map((m) => (
-        <View key={keyOf(m)} style={{ gap: Spacing.two }}>
-          <ThemedText type="smallBold">{meterTitle(m, t)}</ThemedText>
-          <Segmented
-            options={options}
-            label={meterTitle(m, t)}
-            value={choiceFor(rules, accountId, m)}
-            onChange={(choice) => set({ meter: m, choice })}
-          />
-        </View>
-      ))}
-    </Section>
-  );
-}
-
-/** Monthly price the user pays, which feeds the overview total; providers do not report it. */
-function SubscriptionSection({
-  price,
-  renewal,
-  onSave,
-}: {
-  price?: Price;
-  renewal?: { text: string; soon: boolean };
-  onSave: (price: Price | null) => void;
-}) {
-  const t = useT();
-  const theme = useTheme();
-  const [amount, setAmount] = useState(price ? String(price.amount) : '');
-  const [currency, setCurrency] = useState<Price['currency']>(price?.currency ?? 'USD');
-  const commit = (c: Price['currency'] = currency) => {
-    const n = Number(amount.replace(',', '.'));
-    onSave(Number.isFinite(n) && n > 0 ? { amount: n, currency: c } : null);
-  };
-  return (
-    <Section title={t('Subscription')}>
-      {renewal ? (
-        renewal.soon ? (
-          <Notice color={theme.warn}>{renewal.text}</Notice>
-        ) : (
-          <ThemedText type="small">{renewal.text}</ThemedText>
-        )
-      ) : null}
-      <Field
-        label={t('Monthly price')}
-        value={amount}
-        onChangeText={setAmount}
-        onBlur={() => commit()}
-        onSubmitEditing={() => commit()}
-        keyboardType="decimal-pad"
-        returnKeyType="done"
-        placeholder={t('Optional')}
-        hint={t('Used for the monthly total on the overview.')}
-      />
-      {/* the currency belongs to the price: offered once there is a price to save it with */}
-      {amount.trim() ? (
-        <Animated.View exiting={exitFade} style={{ gap: Spacing.two }}>
-          <ThemedText type="small" themeColor="textSecondary">
-            {t('Price currency')}
-          </ThemedText>
-          <Segmented<Price['currency']>
-            label={t('Price currency')}
-            options={[
-              { value: 'USD', label: 'USD $' },
-              { value: 'CNY', label: 'CNY ¥' },
-            ]}
-            value={currency}
-            onChange={(c) => {
-              setCurrency(c);
-              commit(c);
-            }}
-          />
-        </Animated.View>
-      ) : null}
-    </Section>
-  );
-}
 
 /** One line like the overview; a tap shows the full breakdown (used, remaining, exact reset). */
 function ExpandableMeter({ meter, now, view }: { meter: Meter; now: Date; view: AccountView }) {
@@ -159,6 +68,7 @@ export default function AccountDetailScreen() {
   const accountId = String(id);
   const router = useRouter();
   const t = useT();
+  const theme = useTheme();
   const now = useNow();
   const view = useAccountView(accountId);
   const refresh = useRefreshAccount(accountId);
@@ -166,6 +76,7 @@ export default function AccountDetailScreen() {
   const [notice, setNotice] = useState<RefreshSummary>();
   const closeNotice = useCallback(() => setNotice(undefined), []);
   const actions = useAccountActions();
+  const { rules, set: setOverride, setThresholdRule } = useAlertOverrides(accountId);
   const [renaming, setRenaming] = useState(false);
   const [name, setName] = useState('');
 
@@ -184,6 +95,14 @@ export default function AccountDetailScreen() {
   const meters = visibleMeters(v.snapshot?.meters ?? []);
   const providerName =
     v.meta?.id === 'relay' ? v.account.label : (v.meta?.name ?? v.account.providerId);
+  const canReconnect = v.source === 'auto' && isConnectableProvider(v.meta);
+  const signInAgain =
+    v.account.authMethod === 'oauthPkce' || v.account.authMethod === 'deviceCode';
+  const providerRenewal = v.snapshot?.renewsAt
+    ? renewalInfo({ ...v, manualRenewsAt: undefined }, now, t)
+    : undefined;
+  const manualRenewal =
+    !v.snapshot?.renewsAt && v.manualRenewsAt ? renewalInfo(v, now, t) : undefined;
 
   const confirmRemove = () =>
     Alert.alert(t('Remove this account?'), t('Its credentials and usage history are deleted.'), [
@@ -245,6 +164,18 @@ export default function AccountDetailScreen() {
           <ProviderIcon providerId={v.account.providerId} label={providerName} size={32} />
           <View style={{ flexShrink: 1 }}>
             <ThemedText type="subtitle">{providerName}</ThemedText>
+            {v.account.providerId === 'relay' &&
+            v.relayMeta &&
+            (v.relayMeta.version || v.relayMeta.latencyMs !== undefined) ? (
+              <ThemedText type="small" themeColor="textSecondary">
+                {[
+                  v.relayMeta.version,
+                  v.relayMeta.latencyMs !== undefined ? `${v.relayMeta.latencyMs} ms` : undefined,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </ThemedText>
+            ) : null}
             {[
               v.account.label !== providerName ? v.account.label : undefined,
               v.snapshot?.plan ? formatPlan(v.snapshot.plan) : v.account.manual?.planName,
@@ -277,9 +208,23 @@ export default function AccountDetailScreen() {
           </ThemedText>
         )}
         {status.kind === 'authExpired' ? (
-          <ThemedText type="small">
-            {t('The credential was rejected. Reconnect this account.')}
-          </ThemedText>
+          canReconnect ? (
+            <>
+              <ThemedText type="small">
+                {t(
+                  'The credential was rejected. Update the connection to keep your history and settings.',
+                )}
+              </ThemedText>
+              <Button
+                title={signInAgain ? t('Sign in again') : t('Update key')}
+                onPress={() => router.push(`/reconnect/${accountId}`)}
+              />
+            </>
+          ) : (
+            <ThemedText type="small">
+              {t('The credential was rejected. Remove and add the account again.')}
+            </ThemedText>
+          )
         ) : status.message && status.kind !== 'stale' ? (
           <ThemedText type="small" themeColor="textSecondary">
             {t(status.message)}
@@ -294,7 +239,10 @@ export default function AccountDetailScreen() {
             // a relay key without a ceiling only reports spending: explain how to get the rest
             v.account.providerId === 'relay' &&
             meters.some((m) => m.kind.type === 'amount' && m.kind.limit === undefined)
-              ? unlimitedKeyHint(v.snapshot?.plan === 'New API' ? 'new-api' : 'unknown', t)
+              ? unlimitedKeyHint(
+                  v.relayMeta?.type ?? (v.snapshot?.plan === 'New API' ? 'new-api' : 'unknown'),
+                  t,
+                )
               : undefined
           }
         >
@@ -305,18 +253,45 @@ export default function AccountDetailScreen() {
       )}
 
       <SubscriptionSection
-        key={`${accountId}:${v.price?.amount ?? ''}:${v.price?.currency ?? ''}`}
+        key={`${accountId}:${v.price?.amount ?? ''}:${v.price?.currency ?? ''}:${v.price?.cycle ?? ''}`}
         price={v.price}
-        renewal={renewalInfo(v, now, t)}
-        onSave={(p) => {
-          if (p?.amount === v.price?.amount && p?.currency === v.price?.currency) return;
+        providerRenewal={providerRenewal}
+        manualRenewsAt={v.manualRenewsAt}
+        onSavePrice={(p) => {
+          const same =
+            p?.amount === v.price?.amount &&
+            p?.currency === v.price?.currency &&
+            (p?.cycle ?? 'monthly') === (v.price?.cycle ?? 'monthly');
+          if (same) return;
           void actions.setPrice(accountId, p);
+        }}
+        onSaveManualRenewal={(iso) => {
+          if (iso === (v.manualRenewsAt ?? null)) return;
+          void actions.setManualRenewal(accountId, iso);
         }}
       />
 
+      {manualRenewal ? (
+        <Band>
+          {manualRenewal.soon ? (
+            <Notice color={theme.warn}>{manualRenewal.text}</Notice>
+          ) : (
+            <ThemedText type="small">{manualRenewal.text}</ThemedText>
+          )}
+        </Band>
+      ) : null}
+
       {v.account.providerId === 'codex' ? <CodexResetSection now={now} /> : null}
 
-      {v.source === 'auto' && <AlertChoices accountId={accountId} meters={meters} />}
+      {v.source === 'auto' ? (
+        <AccountAlertsSection
+          accountId={accountId}
+          meters={meters}
+          rules={rules}
+          onSetRatioOverride={setOverride}
+          onSetThresholdRule={setThresholdRule}
+        />
+      ) : null}
 
       {renaming ? (
         <Band key="rename" exiting={exitFade}>
@@ -335,18 +310,6 @@ export default function AccountDetailScreen() {
       ) : (
         <Animated.View key="manage" exiting={exitFade}>
           <Section title={t('Manage')}>
-            {v.source === 'auto' && v.meta && (
-              <Button
-                title={t('Reconnect account')}
-                kind="secondary"
-                onPress={() =>
-                  router.push({
-                    pathname: '/add/[providerId]',
-                    params: { providerId: v.account.providerId, reconnect: accountId },
-                  })
-                }
-              />
-            )}
             <Button
               title={v.favorite ? t('Remove from favorites') : t('Add to favorites')}
               kind="secondary"
@@ -360,6 +323,20 @@ export default function AccountDetailScreen() {
                 setRenaming(true);
               }}
             />
+            {v.source === 'auto' ? (
+              <Button
+                title={v.paused ? t('Resume refresh') : t('Pause refresh')}
+                kind="secondary"
+                onPress={() => void actions.setPaused(accountId, !v.paused)}
+              />
+            ) : null}
+            {canReconnect ? (
+              <Button
+                title={t('Update connection')}
+                kind="secondary"
+                onPress={() => router.push(`/reconnect/${accountId}`)}
+              />
+            ) : null}
           </Section>
         </Animated.View>
       )}

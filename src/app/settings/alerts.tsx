@@ -100,6 +100,11 @@ export default function AlertSettingsScreen() {
                 value={settings.earlyReset}
                 onChange={(v) => update({ earlyReset: v })}
               />
+              <ToggleRow
+                label={t('Warn when pace will run out before reset')}
+                value={settings.paceExhaust}
+                onChange={(v) => update({ paceExhaust: v })}
+              />
             </View>
           </Animated.View>
         )}

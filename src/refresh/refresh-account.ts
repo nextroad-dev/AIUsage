@@ -5,8 +5,12 @@ import { manualSnapshot } from '@/core/manual';
 import { AuthExpiredError } from '@/core/errors';
 import type { FetchContext, UsageSnapshot } from '@/core/types';
 import type { Repos } from '@/db/repos';
+import { getPausedAccounts } from '@/data/prices';
+import { getCustomSpec } from '@/providers/custom-spec';
 import { classifyError, pluginFor } from '@/providers/service';
 import { supportsCredential } from '@/providers/registry';
+import type { RelayType } from '@/providers/relay/inspect';
+import { getRelayMeta, setRelayMeta } from '@/providers/relay/meta';
 
 export interface RefreshDeps {
   repos: Repos;
@@ -16,7 +20,10 @@ export interface RefreshDeps {
 }
 
 export type RefreshOutcome =
-  | { type: 'skipped'; reason: 'rate-limited' | 'missing-account' | 'legacy-account' }
+  | {
+      type: 'skipped';
+      reason: 'rate-limited' | 'missing-account' | 'legacy-account' | 'paused';
+    }
   | { type: 'manual' }
   | { type: 'ok'; snapshot: UsageSnapshot }
   | { type: 'failed'; kind: string; message: string };
@@ -78,7 +85,24 @@ async function refreshAccountLocked(
     return { type: 'failed', kind: 'no-plugin', message };
   }
 
-  const ctx: FetchContext = { fetch: deps.fetch, now, region: account.region };
+  const customSpec =
+    account.providerId === 'custom-spec' ? await getCustomSpec(repos, accountId) : undefined;
+  const relayInfo: { type?: RelayType; version?: string; latencyMs?: number } = {};
+  const ctx: FetchContext = {
+    fetch: deps.fetch,
+    now,
+    region: account.region,
+    ...(customSpec ? { customSpec } : {}),
+    ...(account.providerId === 'relay'
+      ? {
+          onRelayMeta: (meta) => {
+            relayInfo.type = meta.type as RelayType;
+            if (meta.version !== undefined) relayInfo.version = meta.version;
+            if (meta.latencyMs !== undefined) relayInfo.latencyMs = meta.latencyMs;
+          },
+        }
+      : {}),
+  };
   try {
     const snapshot = await deps.creds.withAuth(accountId, plugin, ctx, (cred) => {
       if (!supportsCredential(account.providerId, account.authMethod, cred))
@@ -100,6 +124,17 @@ async function refreshAccountLocked(
     }
     await repos.snapshots.save(snapshot);
     await repos.health.recordSuccess(accountId, nowMs);
+    if (account.providerId === 'relay') {
+      const existing = await getRelayMeta(repos, accountId).catch(() => undefined);
+      const type = relayInfo.type ?? existing?.type;
+      const version = relayInfo.version ?? existing?.version;
+      await setRelayMeta(repos, accountId, {
+        ...(type ? { type } : {}),
+        ...(version ? { version } : {}),
+        ...(relayInfo.latencyMs !== undefined ? { latencyMs: relayInfo.latencyMs } : {}),
+        checkedAt: nowMs,
+      }).catch(() => undefined);
+    }
     return { type: 'ok', snapshot };
   } catch (e) {
     const c = classifyError(e);
@@ -114,14 +149,23 @@ async function refreshAccountLocked(
   }
 }
 
-/** All accounts in parallel; one failing account never blocks the others. */
+/** All accounts in parallel; one failing account never blocks the others. Paused accounts are skipped. */
 export async function refreshAll(
   deps: RefreshDeps,
   opts: { force?: boolean } = {},
 ): Promise<Record<string, RefreshOutcome>> {
   const accounts = await deps.repos.accounts.list();
+  const paused = await getPausedAccounts(deps.repos);
   const entries = await Promise.all(
-    accounts.map(async (a) => [a.id, await refreshAccount(deps, a.id, opts)] as const),
+    accounts.map(
+      async (a) =>
+        [
+          a.id,
+          paused.has(a.id)
+            ? ({ type: 'skipped', reason: 'paused' } as const)
+            : await refreshAccount(deps, a.id, opts),
+        ] as const,
+    ),
   );
   return Object.fromEntries(entries);
 }

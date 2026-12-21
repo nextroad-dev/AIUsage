@@ -89,7 +89,15 @@ beforeEach(() => {
 describe('connection screens', () => {
   it('only lists implemented OAuth/API-key providers, not manual or Cookie entries', async () => {
     await render(<AddAccountScreen />);
-    for (const name of ['DeepSeek Open Platform', 'Command Code', 'OpenCode Go', 'OpenRouter'])
+    for (const name of [
+      'DeepSeek Open Platform',
+      'Command Code',
+      'OpenCode Go',
+      'OpenRouter',
+      'SiliconFlow',
+      '302.AI',
+      'Custom API',
+    ])
       expect(screen.getByText(name)).toBeTruthy();
     for (const name of [
       'Cursor',
@@ -229,6 +237,47 @@ describe('connection screens', () => {
     } finally {
       global.fetch = original;
     }
+  });
+
+  it('shows relay diagnostics and the software-specific unlimited-key hint on details', async () => {
+    mockParams = { id: 'relay-1' };
+    mockView = {
+      account: {
+        id: 'relay-1',
+        providerId: 'relay',
+        label: 'My Relay',
+        authMethod: 'apiKey',
+        createdAt: 1,
+        sortOrder: 0,
+      },
+      meta: providerById('relay'),
+      source: 'auto',
+      health: { accountId: 'relay-1', failures: 0, statusType: 'ok', lastSuccessAt: NOW.getTime() },
+      snapshot: {
+        accountId: 'relay-1',
+        providerId: 'relay',
+        plan: 'New API',
+        fetchedAt: NOW.toISOString(),
+        status: { type: 'ok' },
+        meters: [
+          {
+            id: 'credits',
+            label: 'Key usage',
+            scope: { type: 'overall' },
+            kind: { type: 'amount', used: 5, unit: 'USD' },
+          },
+        ],
+      },
+      relayMeta: {
+        type: 'new-api',
+        version: 'v1.0.0',
+        latencyMs: 120,
+        checkedAt: NOW.getTime(),
+      },
+    };
+    await render(<AccountDetailScreen />);
+    expect(screen.getByText('v1.0.0 · 120 ms')).toBeTruthy();
+    expect(screen.getByText(/Tokens page/)).toBeTruthy();
   });
 
   it.each(['manual', 'webviewSession'] as const)(

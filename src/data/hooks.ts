@@ -12,12 +12,22 @@ import {
 } from '@/alerts/evaluate';
 import type { Meter } from '@/core/types';
 import { loadView, loadViews } from '@/data/load';
-import { clearPrices, setPrice, type Price } from '@/data/prices';
+import {
+  clearManualRenewals,
+  clearPausedAccounts,
+  clearPrices,
+  getCurrencyDisplay,
+  setAccountPaused,
+  setManualRenewal,
+  setPrice,
+  type Price,
+} from '@/data/prices';
 import { getServices } from '@/data/services';
+import { clearCustomSpecs, deleteCustomSpec } from '@/providers/custom-spec';
+import { clearRelayMetas, deleteRelayMeta } from '@/providers/relay/meta';
 import { syncBackgroundRegistration } from '@/refresh/background';
-import { runRefreshCycle } from '@/refresh/coordinator';
+import { runAccountRefreshCycle, runRefreshCycle } from '@/refresh/coordinator';
 import { syncWidget } from '@/widgets/sync';
-import { refreshAccount } from '@/refresh/refresh-account';
 
 export const keys = {
   services: ['services'] as const,
@@ -43,6 +53,15 @@ export function useAccountView(id: string) {
   return useQuery({
     queryKey: keys.view(id),
     queryFn: () => loadView(services!.repos, id, new Date()),
+    enabled: !!services,
+  });
+}
+
+export function useCurrencyDisplay() {
+  const services = useServices().data;
+  return useQuery({
+    queryKey: ['currencyDisplay'],
+    queryFn: () => getCurrencyDisplay(services!.repos),
     enabled: !!services,
   });
 }
@@ -77,7 +96,7 @@ export function useRefreshAccount(id: string) {
   const services = useServices().data;
   const invalidate = useInvalidate();
   return useMutation({
-    mutationFn: async () => refreshAccount(services!.refreshDeps, id, { force: true }),
+    mutationFn: async () => runAccountRefreshCycle(services!.cycleDeps, id, { force: true }),
     onSettled: invalidate,
   });
 }
@@ -100,6 +119,10 @@ export function useAccountActions() {
       run(async () => {
         await services!.accounts.remove(id);
         await setPrice(services!.repos, id, null);
+        await setManualRenewal(services!.repos, id, null);
+        await setAccountPaused(services!.repos, id, false);
+        await deleteCustomSpec(services!.repos, id);
+        await deleteRelayMeta(services!.repos, id);
       }),
     removeAll: () =>
       run(async () => {
@@ -107,11 +130,20 @@ export function useAccountActions() {
           await services!.accounts.removeAll();
         } finally {
           await clearPrices(services!.repos);
+          await clearManualRenewals(services!.repos);
+          await clearPausedAccounts(services!.repos);
+          await clearCustomSpecs(services!.repos);
+          await clearRelayMetas(services!.repos);
           // sessions from in-app web sign-in live in the WebView cookie store, not the keychain
           await webKitCookies.clear?.().catch(() => undefined);
         }
       }),
     setPrice: (id: string, price: Price | null) => run(() => setPrice(services!.repos, id, price)),
+    setManualRenewal: (id: string, iso: string | null) =>
+      run(() => setManualRenewal(services!.repos, id, iso)),
+    reorder: (ids: string[]) => run(() => services!.repos.accounts.reorder(ids)),
+    setPaused: (id: string, paused: boolean) =>
+      run(() => setAccountPaused(services!.repos, id, paused)),
   };
 }
 
@@ -190,5 +222,31 @@ export function useAlertOverrides(accountId: string) {
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ['alertRules', accountId] }),
   });
-  return { rules: query.data ?? [], set: set.mutate };
+  const setThresholdRule = useMutation({
+    mutationFn: async (v: {
+      meter: Meter;
+      kind: 'balance-low' | 'spend-over';
+      threshold: number | null;
+    }) => {
+      const repo = services!.repos.alerts;
+      const model = v.meter.scope.type === 'model' ? v.meter.scope.name : undefined;
+      const id = `${accountId}|${meterKey(v.meter)}|${v.kind}`;
+      if (v.threshold === null || !(v.threshold > 0)) return repo.deleteRule(id);
+      await repo.upsertRule({
+        id,
+        accountId,
+        meterId: v.meter.id,
+        model,
+        kind: v.kind,
+        threshold: v.threshold,
+        enabled: true,
+      });
+    },
+    onSuccess: () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: ['alertRules', accountId] }),
+        qc.invalidateQueries({ queryKey: keys.views }),
+      ]),
+  });
+  return { rules: query.data ?? [], set: set.mutate, setThresholdRule: setThresholdRule.mutate };
 }

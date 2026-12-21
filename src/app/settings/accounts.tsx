@@ -1,20 +1,20 @@
 import { useRouter } from 'expo-router';
-import Animated from 'react-native-reanimated';
 
 import { Screen } from '@/components/screen';
-import { Row, Section } from '@/components/section';
+import { Section } from '@/components/section';
 import { ThemedText } from '@/components/themed-text';
-import { useAccountViews } from '@/data/hooks';
+import { useAccountActions, useAccountViews } from '@/data/hooks';
 import { useT } from '@/i18n';
+import { AccountOrderList } from '@/ui/account-order-list';
 import { Button } from '@/ui/controls';
-import { exitFade } from '@/ui/motion';
-import { ProviderIcon } from '@/ui/provider-icon';
 
 export default function AccountsSettingsScreen() {
   const router = useRouter();
   const t = useT();
   const accounts = useAccountViews();
+  const actions = useAccountActions();
   const views = accounts.data ?? [];
+  const pausedIds = new Set(views.filter((v) => v.paused).map((v) => v.account.id));
 
   return (
     <Screen safeTop={false}>
@@ -24,20 +24,13 @@ export default function AccountsSettingsScreen() {
             {t('No accounts yet')}
           </ThemedText>
         ) : (
-          views.map((v, i) => {
-            const name =
-              v.meta?.id === 'relay' ? v.account.label : (v.meta?.name ?? v.account.providerId);
-            return (
-              <Animated.View key={v.account.id} exiting={exitFade}>
-                <Row
-                  leading={<ProviderIcon providerId={v.account.providerId} label={name} />}
-                  title={name}
-                  hint={v.account.label !== name ? v.account.label : undefined}
-                  onPress={() => router.push(`/account/${v.account.id}`)}
-                />
-              </Animated.View>
-            );
-          })
+          <AccountOrderList
+            views={views}
+            pausedIds={pausedIds}
+            onOpen={(id) => router.push(`/account/${id}`)}
+            onMove={(ids) => void actions.reorder(ids)}
+            onTogglePause={(id, paused) => void actions.setPaused(id, paused)}
+          />
         )}
         <Button title={t('Add account')} onPress={() => router.push('/add')} />
       </Section>
