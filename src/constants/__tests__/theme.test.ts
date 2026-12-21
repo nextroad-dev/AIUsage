@@ -1,4 +1,4 @@
-import { Accents, Colors, DEFAULT_ACCENT, isAccentName } from '@/constants/theme';
+import { Accents, Colors, DEFAULT_ACCENT, isAccentName, Radius } from '@/constants/theme';
 
 /** WCAG relative luminance of a #RRGGBB colour. */
 function luminance(hex: string): number {
@@ -30,5 +30,22 @@ describe('theme tokens', () => {
     expect(isAccentName('teal')).toBe(true);
     expect(isAccentName('neon')).toBe(false);
     expect(isAccentName('toString')).toBe(false);
+  });
+
+  it('keeps every text token at WCAG AA contrast on canvas and card surfaces', () => {
+    const tokens = ['primary', 'warn', 'good', 'bad', 'textSecondary'] as const;
+    for (const scheme of ['light', 'dark'] as const) {
+      const palette = Colors[scheme];
+      for (const token of tokens) {
+        for (const surface of ['background', 'backgroundElement'] as const) {
+          const ratio = contrast(palette[token], palette[surface]);
+          expect([scheme, token, surface, ratio >= 4.5]).toEqual([scheme, token, surface, true]);
+        }
+      }
+    }
+  });
+
+  it('defines the shared card radius', () => {
+    expect(Radius.card).toBe(16);
   });
 });

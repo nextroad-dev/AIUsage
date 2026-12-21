@@ -4,7 +4,7 @@ import { useRef, useState } from 'react';
 import { View } from 'react-native';
 import Animated from 'react-native-reanimated';
 
-import { Band, Section } from '@/components/section';
+import { Row, Section } from '@/components/section';
 import { Screen } from '@/components/screen';
 import { ThemedText } from '@/components/themed-text';
 import { Spacing } from '@/constants/theme';
@@ -41,6 +41,7 @@ export default function AddRelayScreen() {
   const [baseUrl, setBaseUrl] = useState('');
   const [apiKey, setApiKey] = useState('');
   const [userId, setUserId] = useState('');
+  const [showUserId, setShowUserId] = useState(false);
   const [name, setName] = useState('');
   const [inspecting, setInspecting] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -147,14 +148,6 @@ export default function AddRelayScreen() {
 
   return (
     <Screen safeTop={false}>
-      <Band>
-        <ThemedText type="small" themeColor="textSecondary">
-          {t(
-            'Works with New API, Sub2API, One API and other OpenAI-compatible relays. Only the address and key are needed; the software, site name and balance are detected.',
-          )}
-        </ThemedText>
-      </Band>
-
       <Field
         label={t('Site address')}
         value={baseUrl}
@@ -177,22 +170,29 @@ export default function AddRelayScreen() {
         secureTextEntry
         textContentType="password"
         editable={!inspecting && !saving}
-        hint={t('Stored in the device Keychain and sent only to this address.')}
       />
-      <Field
-        label={t('User ID (optional)')}
-        value={userId}
-        onChangeText={(v) => {
-          setUserId(v);
-          inputsChanged();
+      <Row
+        title={t('Account-wide balance')}
+        onPress={() => {
+          haptics.tap();
+          setShowUserId((open) => !open);
         }}
-        placeholder={t('For account-wide balance')}
-        keyboardType="number-pad"
-        editable={!inspecting && !saving}
-        hint={t(
-          'Optional. Pair a System Access Token with your User ID on New API / One API to read total account balance.',
-        )}
       />
+      {showUserId ? (
+        <Animated.View entering={enterFade} exiting={exitFade}>
+          <Field
+            label={t('User ID (optional)')}
+            value={userId}
+            onChangeText={(v) => {
+              setUserId(v);
+              inputsChanged();
+            }}
+            placeholder={t('For account-wide balance')}
+            keyboardType="number-pad"
+            editable={!inspecting && !saving}
+          />
+        </Animated.View>
+      ) : null}
       <Button
         title={t('Detect')}
         kind={result ? 'secondary' : 'primary'}

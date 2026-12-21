@@ -5,7 +5,7 @@ import { View } from 'react-native';
 import Animated from 'react-native-reanimated';
 
 import { isLoopbackAvailable } from '@/authkit/loopback';
-import { Band, Section } from '@/components/section';
+import { Band, Row, Section } from '@/components/section';
 import { Screen } from '@/components/screen';
 import { ThemedText } from '@/components/themed-text';
 import { Spacing } from '@/constants/theme';
@@ -104,14 +104,6 @@ export default function ReconnectScreen() {
 
   return (
     <Screen safeTop={false}>
-      <Band>
-        <ThemedText type="small" themeColor="textSecondary">
-          {t(
-            'Replace the credential for {name}. Your name, price, alerts and history stay as they are.',
-            { name: v.account.label },
-          )}
-        </ThemedText>
-      </Band>
       {v.account.providerId === 'relay' ? (
         <RelayReconnectPanel accountId={accountId} services={services} />
       ) : v.account.providerId === 'custom-spec' ? (
@@ -299,7 +291,6 @@ function ProviderReconnectPanel({
               textContentType="password"
               editable={!busy}
               placeholder={isToken ? 'github_pat_…' : 'sk-…'}
-              hint={t('Stored in the device Keychain. Prefer a read-only key.')}
             />
             <Button
               title={t('Check and update')}
@@ -358,6 +349,7 @@ function RelayReconnectPanel({
   const [prefilled, setPrefilled] = useState(false);
   const edited = useRef(false);
   const [userId, setUserId] = useState('');
+  const [showUserId, setShowUserId] = useState(false);
   const editedUser = useRef(false);
   const [apiKey, setApiKey] = useState('');
   const [inspecting, setInspecting] = useState(false);
@@ -373,7 +365,10 @@ function RelayReconnectPanel({
       (info) => {
         if (cancelled) return;
         if (info.baseUrl && !edited.current) setBaseUrl(info.baseUrl);
-        if (info.userId && !editedUser.current) setUserId(info.userId);
+        if (info.userId && !editedUser.current) {
+          setUserId(info.userId);
+          setShowUserId(true);
+        }
         setPrefilled(true);
       },
       () => {
@@ -474,14 +469,6 @@ function RelayReconnectPanel({
 
   return (
     <>
-      <Band>
-        <ThemedText type="small" themeColor="textSecondary">
-          {t(
-            'Works with New API, Sub2API, One API and other OpenAI-compatible relays. Only the address and key are needed; the software, site name and balance are detected.',
-          )}
-        </ThemedText>
-      </Band>
-
       <Field
         label={t('Site address')}
         value={baseUrl}
@@ -505,23 +492,30 @@ function RelayReconnectPanel({
         secureTextEntry
         textContentType="password"
         editable={!inspecting && !saving}
-        hint={t('Stored in the device Keychain and sent only to this address.')}
       />
-      <Field
-        label={t('User ID (optional)')}
-        value={userId}
-        onChangeText={(v) => {
-          editedUser.current = true;
-          setUserId(v);
-          inputsChanged();
+      <Row
+        title={t('Account-wide balance')}
+        onPress={() => {
+          haptics.tap();
+          setShowUserId((open) => !open);
         }}
-        placeholder={t('For account-wide balance')}
-        keyboardType="number-pad"
-        editable={!inspecting && !saving}
-        hint={t(
-          'Optional. Pair a System Access Token with your User ID on New API / One API to read total account balance.',
-        )}
       />
+      {showUserId ? (
+        <Animated.View entering={enterFade} exiting={exitFade}>
+          <Field
+            label={t('User ID (optional)')}
+            value={userId}
+            onChangeText={(v) => {
+              editedUser.current = true;
+              setUserId(v);
+              inputsChanged();
+            }}
+            placeholder={t('For account-wide balance')}
+            keyboardType="number-pad"
+            editable={!inspecting && !saving}
+          />
+        </Animated.View>
+      ) : null}
       <Button
         title={t('Detect')}
         kind={result ? 'secondary' : 'primary'}
@@ -737,7 +731,6 @@ function CustomSpecReconnectPanel({
         secureTextEntry
         textContentType="password"
         editable={!busy}
-        hint={t('Stored in the device Keychain. Prefer a read-only key.')}
       />
       <SpecJsonField
         label={t('Spec JSON')}

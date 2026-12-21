@@ -92,14 +92,16 @@ describe('AddCustomSpecScreen', () => {
 
     const editor = screen.getByLabelText('Spec JSON');
     expect(editor.props.value).toContain(BALANCE_URL);
-    expect(screen.getByText(CUSTOM_SPEC_TEMPLATES[0].description)).toBeTruthy();
+    expect(screen.queryByText(CUSTOM_SPEC_TEMPLATES[0].description)).toBeNull();
+    expect(screen.queryByText(/Send an API key to your own JSON endpoint/)).toBeNull();
+    expect(screen.queryByText(/Stored in the device Keychain/)).toBeNull();
     expect(screen.getByRole('radio', { name: 'Balance', checked: true })).toBeTruthy();
 
     await fireEvent.press(screen.getByRole('radio', { name: 'Quota', checked: false }));
     expect(screen.getByLabelText('Spec JSON').props.value).toContain(
       'https://api.example.com/v1/quota',
     );
-    expect(screen.getByText(CUSTOM_SPEC_TEMPLATES[1].description)).toBeTruthy();
+    expect(screen.queryByText(CUSTOM_SPEC_TEMPLATES[1].description)).toBeNull();
     expect(screen.getByRole('radio', { name: 'Quota', checked: true })).toBeTruthy();
 
     await fireEvent.changeText(screen.getByLabelText('API key'), 'sk-test');

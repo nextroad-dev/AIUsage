@@ -114,7 +114,7 @@ describe('SubscriptionSection', () => {
     );
     const field = screen.getByLabelText('Renewal / end date');
     expect(field.props.value).toBe('2026-11-01');
-    expect(screen.getByText('Optional. Used for renewal reminders and overview.')).toBeTruthy();
+    expect(screen.queryByText('Optional. Used for renewal reminders and overview.')).toBeNull();
 
     await fireEvent.changeText(field, '2026-02-30');
     expect(screen.getByText('Enter a valid date as YYYY-MM-DD')).toBeTruthy();

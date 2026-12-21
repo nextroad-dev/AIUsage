@@ -3,14 +3,13 @@ import { StyleSheet, View, type ViewProps } from 'react-native';
 import Animated from 'react-native-reanimated';
 
 import { ThemedText } from '@/components/themed-text';
-import { Spacing } from '@/constants/theme';
+import { Radius, Spacing } from '@/constants/theme';
+import { useTheme } from '@/hooks/use-theme';
 import { PressableScale } from '@/ui/motion';
 
 /**
- * Full-bleed grouping surface. Replaces cards: no radius, border or shadow — hierarchy comes
- * from the bands, spacing and section titles instead of chrome.
- * The negative margin cancels the Screen's horizontal gutter so the surface reaches the screen
- * edges while its content stays aligned with the rest of the page.
+ * Inset grouped card surface: one crisp hairline card with the page gutter around it. Hierarchy
+ * comes from the card surface, section titles and spacing instead of shadows.
  * Accepts Reanimated `entering` / `exiting` / `layout` so screens can animate whole bands.
  */
 export function Band({
@@ -18,16 +17,24 @@ export function Band({
   style,
   ...rest
 }: ComponentProps<typeof Animated.View> & { children: ReactNode }) {
+  const theme = useTheme();
   return (
-    <Animated.View style={[styles.band, style]} {...rest}>
+    <Animated.View
+      style={[
+        styles.band,
+        { backgroundColor: theme.backgroundElement, borderColor: theme.border },
+        style,
+      ]}
+      {...rest}
+    >
       {children}
     </Animated.View>
   );
 }
 
 /**
- * A titled group: optional label, one band, optional footnote. Screens compose these instead of
- * stacking cards. No layout transition: when content above loads in or changes, sections move at
+ * A titled group: optional label, one inset card, optional footnote. Screens compose these instead
+ * of stacking cards. No layout transition: when content above loads in or changes, sections move at
  * once instead of sliding, so pages never look like they are still loading.
  */
 export function Section({
@@ -44,13 +51,13 @@ export function Section({
   return (
     <Animated.View style={styles.section}>
       {title ? (
-        <ThemedText type="smallBold" themeColor="textSecondary">
+        <ThemedText type="sectionTitle" themeColor="textSecondary" style={styles.sectionTitle}>
           {title}
         </ThemedText>
       ) : null}
       <Band style={bandStyle}>{children}</Band>
       {footer ? (
-        <ThemedText type="small" themeColor="textSecondary">
+        <ThemedText type="caption" themeColor="textSecondary" style={styles.footer}>
           {footer}
         </ThemedText>
       ) : null}
@@ -60,10 +67,16 @@ export function Section({
 
 const styles = StyleSheet.create({
   section: { gap: Spacing.two },
+  sectionTitle: {
+    paddingHorizontal: Spacing.one,
+    textTransform: 'uppercase',
+  },
+  footer: { paddingHorizontal: Spacing.one },
   band: {
+    borderWidth: 1,
+    borderRadius: Radius.card,
     paddingVertical: Spacing.three,
     paddingHorizontal: Spacing.three,
-    marginHorizontal: -Spacing.three,
     gap: Spacing.three,
   },
   row: {
@@ -88,6 +101,7 @@ export function Row({
   value,
   onPress,
   accessibilityHint,
+  destructive = false,
 }: {
   leading?: ReactNode;
   title: string;
@@ -95,12 +109,17 @@ export function Row({
   value?: string;
   onPress?: () => void;
   accessibilityHint?: string;
+  /** marks a destructive action: title in the warning colour, no chevron */
+  destructive?: boolean;
 }) {
+  const theme = useTheme();
   const body = (
     <>
       {leading}
       <View style={styles.rowText}>
-        <ThemedText type="small">{title}</ThemedText>
+        <ThemedText type="small" style={destructive ? { color: theme.bad } : undefined}>
+          {title}
+        </ThemedText>
         {hint ? (
           <ThemedText type="small" themeColor="textSecondary">
             {hint}
@@ -112,7 +131,7 @@ export function Row({
           {value}
         </ThemedText>
       ) : null}
-      {onPress ? (
+      {onPress && !destructive ? (
         <ThemedText type="small" themeColor="textSecondary">
           {'›'}
         </ThemedText>

@@ -11,12 +11,7 @@ import { haptics } from '@/ui/haptics';
 import { PressableScale } from '@/ui/motion';
 
 export type OverviewFilter =
-  | 'all'
-  | 'favorites'
-  | 'attention'
-  | 'subscriptions'
-  | 'platforms'
-  | 'relays';
+  'all' | 'favorites' | 'attention' | 'subscriptions' | 'platforms' | 'relays';
 
 const groupIds = (key: string): Set<string> =>
   new Set(PROVIDER_GROUPS.find((group) => group.key === key)?.ids ?? []);
@@ -28,12 +23,7 @@ const SIX_HOURS = 6 * 60 * 60 * 1000;
 function needsAttention(view: AccountView, nowMs?: number): boolean {
   const status = deriveStatus(view);
   const kind = status.kind;
-  if (
-    kind === 'authExpired' ||
-    kind === 'error' ||
-    kind === 'unsupported' ||
-    kind === 'stale'
-  ) {
+  if (kind === 'authExpired' || kind === 'error' || kind === 'unsupported' || kind === 'stale') {
     return true;
   }
   const reference = nowMs ?? Date.parse(view.snapshot?.fetchedAt ?? '');
@@ -149,12 +139,15 @@ export function OverviewFilterBar({
             }}
             style={[
               styles.chip,
-              { backgroundColor: selected ? theme.primary : theme.backgroundSelected },
+              {
+                backgroundColor: selected ? theme.primary : theme.backgroundElement,
+                borderColor: selected ? theme.primary : theme.border,
+              },
             ]}
           >
             <ThemedText
               type={selected ? 'smallBold' : 'small'}
-              style={{ color: selected ? theme.onPrimary : theme.text }}
+              style={{ color: selected ? theme.onPrimary : theme.textSecondary }}
             >
               {chip.label}
             </ThemedText>
@@ -169,9 +162,10 @@ const styles = StyleSheet.create({
   scroll: { flexGrow: 0 },
   row: { gap: Spacing.two, paddingVertical: Spacing.half },
   chip: {
-    minHeight: 36,
+    minHeight: 34,
     borderRadius: Radius.pill,
-    paddingHorizontal: Spacing.three,
+    borderWidth: 1,
+    paddingHorizontal: Spacing.three - Spacing.one,
     alignItems: 'center',
     justifyContent: 'center',
   },

@@ -109,8 +109,8 @@ describe('AccountAlertsSection', () => {
     const input = screen.getByLabelText('Budget limit (USD)');
     expect(screen.getByText('Spend')).toBeTruthy();
     expect(
-      screen.getByText('Shows a progress bar and alerts when spend reaches this amount.'),
-    ).toBeTruthy();
+      screen.queryByText('Shows a progress bar and alerts when spend reaches this amount.'),
+    ).toBeNull();
     expect(screen.getByPlaceholderText('Optional')).toBeTruthy();
     expect(screen.getByDisplayValue('10')).toBeTruthy();
 

@@ -52,6 +52,7 @@ export default function BackupSettingsScreen() {
   const qc = useQueryClient();
   const services = useServices().data;
 
+  const [tab, setTab] = useState<'export' | 'restore'>('export');
   const [includeCredentials, setIncludeCredentials] = useState(false);
   const [exportPassword, setExportPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -230,156 +231,156 @@ export default function BackupSettingsScreen() {
 
   return (
     <Screen safeTop={false}>
-      <Section
-        title={t('Export')}
-        footer={t('The backup is encrypted on this device with your password.')}
-        bandStyle={{ gap: Spacing.three }}
-      >
-        <ToggleRow
-          label={t('Include API keys and tokens')}
-          hint={t(
-            'Without keys, a backup keeps account names, prices, renewal dates, custom specs and alerts. Turn this on to also include encrypted API keys and tokens.',
-          )}
-          value={includeCredentials}
-          onChange={setIncludeCredentials}
-        />
-        <Field
-          label={t('Password')}
-          value={exportPassword}
-          onChangeText={(v) => {
-            setExportPassword(v);
-            setExportError(undefined);
-          }}
-          placeholder={t('At least 6 characters')}
-          secureTextEntry
-          textContentType="newPassword"
-          editable={!exporting}
-        />
-        <Field
-          label={t('Confirm password')}
-          value={confirmPassword}
-          onChangeText={(v) => {
-            setConfirmPassword(v);
-            setExportError(undefined);
-          }}
-          secureTextEntry
-          textContentType="newPassword"
-          editable={!exporting}
-        />
-        {exportError ? (
-          <ThemedText type="small" style={{ color: theme.bad }}>
-            {exportError}
-          </ThemedText>
-        ) : null}
-        <Button
-          title={t('Create encrypted backup')}
-          onPress={createBackup}
-          loading={exporting}
-          disabled={!services || !exportPassword || !confirmPassword}
-        />
-        {exported && exportAccountCount !== undefined ? (
-          <View style={{ gap: Spacing.two }}>
-            <ThemedText type="small" style={{ color: theme.good }}>
-              {t('Backup ready ({n} accounts)', { n: exportAccountCount })}
-            </ThemedText>
-            <Button title={t('Share')} kind="secondary" onPress={shareBackup} />
-            <View style={{ gap: Spacing.one }}>
-              <ThemedText type="small" themeColor="textSecondary">
-                {t('Encrypted backup')}
-              </ThemedText>
-              <TextInput
-                accessibilityLabel={t('Encrypted backup')}
-                value={exported}
-                editable={false}
-                multiline
-                selectTextOnFocus
-                style={[
-                  styles.preview,
-                  { backgroundColor: theme.backgroundSelected, color: theme.text },
-                ]}
-              />
-            </View>
-          </View>
-        ) : null}
-      </Section>
-
-      <Section
-        title={t('Restore')}
-        footer={t('Restoring never sends your backup or password off this device.')}
-        bandStyle={{ gap: Spacing.three }}
-      >
-        <Field
-          label={t('Backup text')}
-          value={raw}
-          onChangeText={updateRaw}
-          placeholder={t('Paste encrypted backup JSON')}
-          multiline
-          editable={!verifying && !restoring}
-        />
-        <Field
-          label={t('Backup password')}
-          value={restorePassword}
-          onChangeText={updateRestorePassword}
-          secureTextEntry
-          textContentType="password"
-          editable={!verifying && !restoring}
-        />
-        <View style={{ gap: Spacing.two }}>
-          <ThemedText type="small" themeColor="textSecondary">
-            {t('Import mode')}
-          </ThemedText>
-          <Segmented<ImportMode>
-            label={t('Import mode')}
-            options={[
-              { value: 'merge', label: t('Merge') },
-              { value: 'replace', label: t('Replace all') },
-            ]}
-            value={mode}
-            onChange={(v) => {
-              setMode(v);
-              setRestoreError(undefined);
-            }}
+      <Segmented<'export' | 'restore'>
+        label={t('Backup & restore')}
+        options={[
+          { value: 'export', label: t('Export') },
+          { value: 'restore', label: t('Restore') },
+        ]}
+        value={tab}
+        onChange={setTab}
+      />
+      {tab === 'export' ? (
+        <Section bandStyle={{ gap: Spacing.three }}>
+          <ToggleRow
+            label={t('Include API keys and tokens')}
+            value={includeCredentials}
+            onChange={setIncludeCredentials}
           />
-        </View>
-        {restoreError ? (
-          <ThemedText type="small" style={{ color: theme.bad }}>
-            {restoreError}
-          </ThemedText>
-        ) : null}
-        {verified ? (
-          <ThemedText type="small" style={{ color: theme.good }}>
-            {t('{n} accounts ({k} with credentials)', {
-              n: verified.summary.accounts,
-              k: verified.summary.withCredentials,
-            })}
-          </ThemedText>
-        ) : null}
-        <Button
-          title={t('Verify backup')}
-          kind={verified ? 'secondary' : 'primary'}
-          onPress={verifyBackup}
-          loading={verifying}
-          disabled={!services || verifying || restoring || !raw.trim() || !restorePassword}
-        />
-        <Button
-          title={t('Restore backup')}
-          onPress={restoreBackup}
-          loading={restoring}
-          disabled={!services || verifying || restoring || !raw.trim() || !restorePassword}
-        />
-        {restored ? (
-          <View style={{ gap: Spacing.two }}>
-            <ThemedText type="small" style={{ color: theme.good }}>
-              {t('Restored {imported} accounts', { imported: restored.imported })}
+          <Field
+            label={t('Password')}
+            value={exportPassword}
+            onChangeText={(v) => {
+              setExportPassword(v);
+              setExportError(undefined);
+            }}
+            placeholder={t('At least 6 characters')}
+            secureTextEntry
+            textContentType="newPassword"
+            editable={!exporting}
+          />
+          <Field
+            label={t('Confirm password')}
+            value={confirmPassword}
+            onChangeText={(v) => {
+              setConfirmPassword(v);
+              setExportError(undefined);
+            }}
+            secureTextEntry
+            textContentType="newPassword"
+            editable={!exporting}
+          />
+          {exportError ? (
+            <ThemedText type="small" style={{ color: theme.bad }}>
+              {exportError}
             </ThemedText>
-            {restored.needsSignIn > 0 ? (
-              <Notice color={theme.warn}>
-                {t('{n} accounts need sign-in or key update.', { n: restored.needsSignIn })}
-              </Notice>
-            ) : null}
+          ) : null}
+          <Button
+            title={t('Create encrypted backup')}
+            onPress={createBackup}
+            loading={exporting}
+            disabled={!services || !exportPassword || !confirmPassword}
+          />
+          {exported && exportAccountCount !== undefined ? (
+            <View style={{ gap: Spacing.two }}>
+              <ThemedText type="small" style={{ color: theme.good }}>
+                {t('Backup ready ({n} accounts)', { n: exportAccountCount })}
+              </ThemedText>
+              <Button title={t('Share')} kind="secondary" onPress={shareBackup} />
+              <View style={{ gap: Spacing.one }}>
+                <ThemedText type="small" themeColor="textSecondary">
+                  {t('Encrypted backup')}
+                </ThemedText>
+                <TextInput
+                  accessibilityLabel={t('Encrypted backup')}
+                  value={exported}
+                  editable={false}
+                  multiline
+                  selectTextOnFocus
+                  style={[
+                    styles.preview,
+                    { backgroundColor: theme.backgroundSelected, color: theme.text },
+                  ]}
+                />
+              </View>
+            </View>
+          ) : null}
+        </Section>
+      ) : (
+        <Section bandStyle={{ gap: Spacing.three }}>
+          <Field
+            label={t('Backup text')}
+            value={raw}
+            onChangeText={updateRaw}
+            placeholder={t('Paste encrypted backup JSON')}
+            multiline
+            editable={!verifying && !restoring}
+          />
+          <Field
+            label={t('Backup password')}
+            value={restorePassword}
+            onChangeText={updateRestorePassword}
+            secureTextEntry
+            textContentType="password"
+            editable={!verifying && !restoring}
+          />
+          <View style={{ gap: Spacing.two }}>
+            <ThemedText type="small" themeColor="textSecondary">
+              {t('Import mode')}
+            </ThemedText>
+            <Segmented<ImportMode>
+              label={t('Import mode')}
+              options={[
+                { value: 'merge', label: t('Merge') },
+                { value: 'replace', label: t('Replace all') },
+              ]}
+              value={mode}
+              onChange={(v) => {
+                setMode(v);
+                setRestoreError(undefined);
+              }}
+            />
           </View>
-        ) : null}
-      </Section>
+          {restoreError ? (
+            <ThemedText type="small" style={{ color: theme.bad }}>
+              {restoreError}
+            </ThemedText>
+          ) : null}
+          {verified ? (
+            <ThemedText type="small" style={{ color: theme.good }}>
+              {t('{n} accounts ({k} with credentials)', {
+                n: verified.summary.accounts,
+                k: verified.summary.withCredentials,
+              })}
+            </ThemedText>
+          ) : null}
+          <Button
+            title={t('Verify backup')}
+            kind={verified ? 'secondary' : 'primary'}
+            onPress={verifyBackup}
+            loading={verifying}
+            disabled={!services || verifying || restoring || !raw.trim() || !restorePassword}
+          />
+          <Button
+            title={t('Restore backup')}
+            onPress={restoreBackup}
+            loading={restoring}
+            disabled={!services || verifying || restoring || !raw.trim() || !restorePassword}
+          />
+          {restored ? (
+            <View style={{ gap: Spacing.two }}>
+              <ThemedText type="small" style={{ color: theme.good }}>
+                {t('Restored {imported} accounts', { imported: restored.imported })}
+              </ThemedText>
+              {restored.needsSignIn > 0 ? (
+                <Notice color={theme.warn}>
+                  {t('{n} accounts need sign-in or key update.', { n: restored.needsSignIn })}
+                </Notice>
+              ) : null}
+            </View>
+          ) : null}
+        </Section>
+      )}
     </Screen>
   );
 }

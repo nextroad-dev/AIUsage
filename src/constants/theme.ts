@@ -2,16 +2,16 @@ import { Platform } from 'react-native';
 
 export const Colors = {
   light: {
-    text: '#000000',
-    background: '#FAFAF8',
+    text: '#111318',
+    background: '#F4F5F7',
     backgroundElement: '#FFFFFF',
-    backgroundSelected: '#ECECF1',
-    textSecondary: '#60646C',
-    // semantic action tokens (Soft Product: restrained, single action hue)
-    // #2563EB keeps white button text at 5.17:1 and reads as text at 4.95:1 on the page bg.
+    backgroundSelected: '#ECEEF2',
+    textSecondary: '#5F646D',
+    // semantic action tokens (Crisp Utility: restrained, single action hue)
+    // #2563EB keeps white button text at 5.17:1 and reads as text at 4.74:1 on the canvas.
     primary: '#2563EB',
     onPrimary: '#FFFFFF',
-    border: '#E7E7EC',
+    border: '#E6E8EC',
     // usage levels: used with an icon/label too, never color alone
     good: '#1A7F4B',
     // #9E5D00 keeps the warn label readable on card surfaces (5.22:1)
@@ -20,14 +20,15 @@ export const Colors = {
     muted: '#8A8F98',
   },
   dark: {
-    text: '#ffffff',
-    background: '#000000',
-    backgroundElement: '#1C1C1E',
-    backgroundSelected: '#2E3135',
-    textSecondary: '#B0B4BA',
-    primary: '#2563EB',
+    text: '#F5F6F8',
+    background: '#09090B',
+    backgroundElement: '#141417',
+    backgroundSelected: '#222328',
+    textSecondary: '#A1A6B0',
+    // Lighter blue so action-coloured text stays readable on the dark canvas and card surfaces.
+    primary: '#60A5FA',
     onPrimary: '#FFFFFF',
-    border: '#2C2C30',
+    border: '#242429',
     good: '#4CC38A',
     warn: '#F5A524',
     bad: '#FF6B6B',
@@ -83,6 +84,6 @@ export const Spacing = {
   six: 64,
 } as const;
 
-export const Radius = { control: 12, pill: 999 } as const;
+export const Radius = { control: 12, card: 16, pill: 999 } as const;
 export const BottomTabInset = Platform.select({ ios: 50, android: 80 }) ?? 0;
 export const MaxContentWidth = 800;

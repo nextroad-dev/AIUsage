@@ -11,10 +11,6 @@ import { ThemedText } from '@/components/themed-text';
 import { Radius, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { useT } from '@/i18n';
-import { usePreferences } from '@/providers/preferences';
-import { Button } from '@/ui/controls';
-import { haptics } from '@/ui/haptics';
-import { exitFade, PressableScale } from '@/ui/motion';
 
 const GITHUB_HANDLE = 'nextroad-dev';
 const GITHUB_URL = 'https://github.com/nextroad-dev';
@@ -43,8 +39,6 @@ function MenuIcon({ name }: { name: SymbolViewProps['name'] }) {
 export default function SettingsScreen() {
   const router = useRouter();
   const t = useT();
-  const theme = useTheme();
-  const { sponsorDismissed, setSponsorDismissed } = usePreferences();
 
   const menu: { icon: SymbolViewProps['name']; title: string; href: Href }[] = [
     {
@@ -95,66 +89,14 @@ export default function SettingsScreen() {
             accessibilityHint={t('Open in the browser')}
             onPress={() => Linking.openURL(`${GITHUB_URL}`)}
           />
-          {sponsorDismissed ? (
-            <Animated.View>
-              <Row
-                title={t('Tip the author')}
-                value={t('Afdian')}
-                accessibilityHint={t('Open in the browser')}
-                onPress={() => Linking.openURL(SPONSOR_URL)}
-              />
-            </Animated.View>
-          ) : null}
+          <Row
+            title={t('Tip the author')}
+            value={t('Afdian')}
+            accessibilityHint={t('Open in the browser')}
+            onPress={() => Linking.openURL(SPONSOR_URL)}
+          />
         </Section>
       </Animated.View>
-
-      {/* sponsor card: after the settings, so the page opens on what people come for. The one
-          rounded surface on the page, so it reads as an invitation, not a setting. It can be
-          closed for good; About then keeps a quiet link instead. */}
-      {sponsorDismissed ? null : (
-        <Animated.View
-          exiting={exitFade}
-
-          style={{
-            backgroundColor: theme.backgroundElement,
-            borderColor: theme.border,
-            borderWidth: 1,
-            borderRadius: Radius.control + 4,
-            padding: Spacing.three,
-            gap: Spacing.two,
-          }}
-        >
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: Spacing.two }}>
-            <ThemedText type="smallBold" style={{ flex: 1 }}>
-              {t('Support AI Usage')}
-            </ThemedText>
-            <PressableScale
-              accessibilityRole="button"
-              accessibilityLabel={t('Close')}
-              hitSlop={10}
-              scaleTo={0.85}
-              onPress={() => {
-                haptics.tap();
-                setSponsorDismissed(true);
-              }}
-              style={{ width: 28, height: 28, alignItems: 'center', justifyContent: 'center' }}
-            >
-              <SymbolView
-                name={{ ios: 'xmark', android: 'close', web: 'close' }}
-                size={14}
-                weight="semibold"
-                tintColor={theme.textSecondary}
-              />
-            </PressableScale>
-          </View>
-          <ThemedText type="small" themeColor="textSecondary">
-            {t(
-              'AI Usage is free and has no ads. If it helps you, consider supporting development.',
-            )}
-          </ThemedText>
-          <Button title={t('Support on Afdian')} onPress={() => Linking.openURL(SPONSOR_URL)} />
-        </Animated.View>
-      )}
 
       {/* the build, quietly at the very end of the page */}
       <ThemedText

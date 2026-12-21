@@ -2,11 +2,12 @@ import { useState, type ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
-import { Spacing } from '@/constants/theme';
+import { Radius, Spacing } from '@/constants/theme';
 import { formatAgo, formatPlan } from '@/core/format';
 import { usedFraction, visibleMeters } from '@/core/meter-utils';
 import type { Meter } from '@/core/types';
 import { deriveStatus, type AccountView } from '@/data/summary';
+import { useTheme } from '@/hooks/use-theme';
 import { useT } from '@/i18n';
 import { haptics } from '@/ui/haptics';
 import { MeterRow } from '@/ui/meter-row';
@@ -49,19 +50,16 @@ export function AccountCard({
   footer?: ReactNode;
 }) {
   const t = useT();
+  const theme = useTheme();
   const [expanded, setExpanded] = useState(false);
   const status = deriveStatus(view);
   const meters = visibleMeters(view.snapshot?.meters ?? []);
   // a relay is known by its own site name, not the generic "API relay"
   const name =
     view.meta?.id === 'relay' ? view.account.label : (view.meta?.name ?? view.account.providerId);
-  // separate texts, spaced by the header's gap rather than joined with a separator
-  const subtitle = [
-    view.account.label !== name ? view.account.label : undefined,
-    // a reported plan is tidied up; a name the user typed is shown as typed
-    view.snapshot?.plan ? formatPlan(view.snapshot.plan) : view.account.manual?.planName,
-    view.paused ? t('Paused') : undefined,
-  ].filter((x): x is string => !!x);
+  // a different user label and the plan sit under the name; paused is a pill on the right
+  const label = view.account.label !== name ? view.account.label : undefined;
+  const plan = view.snapshot?.plan ? formatPlan(view.snapshot.plan) : view.account.manual?.planName;
 
   const folded = meters.length > MAX_COMPACT_METERS;
   const ordered = folded ? rankMeters(meters) : meters;
@@ -74,7 +72,9 @@ export function AccountCard({
     : '';
 
   return (
-    <View style={styles.root}>
+    <View
+      style={[styles.root, { backgroundColor: theme.backgroundElement, borderColor: theme.border }]}
+    >
       <PressableScale
         accessibilityRole="button"
         accessibilityLabel={`${name}, ${view.account.label}`}
@@ -82,26 +82,61 @@ export function AccountCard({
         scaleTo={0.985}
       >
         <View style={[styles.content, view.paused ? styles.paused : undefined]}>
-          {/* One header line; it wraps instead of truncating when large fonts need the room. */}
+          {/* One compact header bar: identity on the left, quiet status marks on the right. */}
           <View style={styles.header}>
-            <ProviderIcon providerId={view.account.providerId} label={name} size={20} />
-            <ThemedText type="default" numberOfLines={1} style={[styles.shrink, styles.name]}>
-              {name}
-            </ThemedText>
-            {subtitle.map((part) => (
-              <ThemedText
-                key={part}
-                type="small"
-                themeColor="textSecondary"
-                numberOfLines={1}
-                style={styles.shrink}
-              >
-                {part}
+            <ProviderIcon providerId={view.account.providerId} label={name} size={22} />
+            <View style={styles.identity}>
+              <ThemedText type="cardTitle" numberOfLines={1} style={styles.shrink}>
+                {name}
               </ThemedText>
-            ))}
-            {/* a problem shows as plain text; the plan end lives on the details screen */}
+              {label || plan ? (
+                <View style={styles.meta}>
+                  {label ? (
+                    <ThemedText
+                      type="caption"
+                      themeColor="textSecondary"
+                      numberOfLines={1}
+                      style={styles.shrink}
+                    >
+                      {label}
+                    </ThemedText>
+                  ) : null}
+                  {plan ? (
+                    <View
+                      style={[
+                        styles.pill,
+                        { backgroundColor: theme.backgroundSelected, borderColor: theme.border },
+                      ]}
+                    >
+                      <ThemedText type="caption" themeColor="textSecondary" numberOfLines={1}>
+                        {plan}
+                      </ThemedText>
+                    </View>
+                  ) : null}
+                </View>
+              ) : null}
+            </View>
             <View style={styles.trailing}>
-              <StatusBadge status={status} now={now} />
+              {view.favorite ? (
+                <ThemedText type="small" style={{ color: theme.warn }}>
+                  ★
+                </ThemedText>
+              ) : null}
+              {view.paused ? (
+                <View
+                  style={[
+                    styles.pill,
+                    { backgroundColor: theme.backgroundSelected, borderColor: theme.border },
+                  ]}
+                >
+                  <ThemedText type="caption" themeColor="textSecondary">
+                    {t('Paused')}
+                  </ThemedText>
+                </View>
+              ) : null}
+              <View style={styles.badgeWrap}>
+                <StatusBadge status={status} now={now} />
+              </View>
             </View>
           </View>
 
@@ -133,7 +168,7 @@ export function AccountCard({
             status.kind === 'error' ||
             status.kind === 'authExpired' ||
             now.getTime() - status.lastSuccessAt > 6 * 60 * 60 * 1000) ? (
-            <ThemedText type="small" themeColor="textSecondary">
+            <ThemedText type="caption" themeColor="textSecondary">
               {t('Updated {ago}', { ago: formatAgo(status.lastSuccessAt, now.getTime(), t) })}
             </ThemedText>
           ) : null}
@@ -151,9 +186,12 @@ export function AccountCard({
             haptics.tap();
             setExpanded((value) => !value);
           }}
-          style={styles.toggle}
+          style={[
+            styles.toggle,
+            { backgroundColor: theme.backgroundSelected, borderColor: theme.border },
+          ]}
         >
-          <ThemedText type="small" themeColor="textSecondary">
+          <ThemedText type="caption" themeColor="textSecondary">
             {toggleLabel}
           </ThemedText>
         </PressableScale>
@@ -163,31 +201,50 @@ export function AccountCard({
 }
 
 const styles = StyleSheet.create({
-  root: { gap: Spacing.one },
+  root: {
+    borderWidth: 1,
+    borderRadius: Radius.card,
+    padding: Spacing.three,
+    gap: Spacing.two,
+  },
   content: { gap: Spacing.two },
   paused: { opacity: 0.72 },
   header: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
     alignItems: 'center',
-    columnGap: Spacing.two,
-    rowGap: Spacing.one,
+    gap: Spacing.two,
+  },
+  identity: { flex: 1, minWidth: 0, gap: Spacing.half },
+  meta: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: Spacing.one,
   },
   shrink: { flexShrink: 1 },
-  name: { fontWeight: 700 },
   trailing: {
-    marginLeft: 'auto',
     flexDirection: 'row',
-    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'flex-end',
     gap: Spacing.one,
+    flexShrink: 1,
+  },
+  badgeWrap: { justifyContent: 'center' },
+  pill: {
+    borderWidth: 1,
+    borderRadius: Radius.pill,
+    paddingHorizontal: Spacing.two,
+    paddingVertical: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   meters: { gap: Spacing.one },
   toggle: {
     alignSelf: 'flex-start',
-    minHeight: 32,
+    minHeight: 28,
     justifyContent: 'center',
-    paddingVertical: Spacing.one,
+    paddingHorizontal: Spacing.two + Spacing.half,
+    borderWidth: 1,
+    borderRadius: Radius.pill,
   },
 });

@@ -112,7 +112,8 @@ describe('reconnect screen', () => {
     global.fetch = f.fetch;
 
     await render(<ReconnectScreen />);
-    expect(screen.getByText(/Replace the credential for My OpenRouter/)).toBeTruthy();
+    expect(screen.queryByText(/Replace the credential for My OpenRouter/)).toBeNull();
+    expect(screen.queryByText(/Stored in the device Keychain/)).toBeNull();
     await fireEvent.changeText(screen.getByLabelText('API key'), '  sk-new-key  ');
     await fireEvent.press(screen.getByText('Check and update'));
 
@@ -180,6 +181,10 @@ describe('reconnect screen', () => {
     await waitFor(() =>
       expect(screen.getByLabelText('Site address').props.value).toBe('https://relay.example.com'),
     );
+    expect(screen.queryByText(/Works with New API/)).toBeNull();
+    expect(screen.queryByLabelText('User ID (optional)')).toBeNull();
+    await fireEvent.press(screen.getByText('Account-wide balance'));
+    expect(screen.getByLabelText('User ID (optional)')).toBeTruthy();
     await fireEvent.changeText(screen.getByLabelText('API key'), 'sk-relay-new');
     await fireEvent.press(screen.getByText('Detect'));
 
@@ -237,6 +242,7 @@ describe('reconnect screen', () => {
     await waitFor(() =>
       expect(screen.getByLabelText('User ID (optional)').props.value).toBe('42'),
     );
+    expect(screen.queryByText(/Stored in the device Keychain/)).toBeNull();
     await fireEvent.changeText(screen.getByLabelText('API key'), 'sk-system');
     await fireEvent.press(screen.getByText('Detect'));
     await waitFor(() => expect(screen.getByText('Relay Site')).toBeTruthy());

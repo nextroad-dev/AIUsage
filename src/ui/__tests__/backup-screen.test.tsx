@@ -85,6 +85,8 @@ describe('BackupSettingsScreen', () => {
   it('validates export password length and confirmation before encrypting', async () => {
     await render(<BackupSettingsScreen />);
     expect(screen.getByLabelText('Include API keys and tokens').props.value).toBe(false);
+    expect(screen.queryByText(/Without keys/)).toBeNull();
+    expect(screen.queryByLabelText('Backup text')).toBeNull();
 
     await fireEvent.changeText(screen.getByLabelText('Password'), '12345');
     await fireEvent.changeText(screen.getByLabelText('Confirm password'), '12345');
@@ -106,6 +108,7 @@ describe('BackupSettingsScreen', () => {
     await render(<BackupSettingsScreen />);
 
     await fireEvent(screen.getByLabelText('Include API keys and tokens'), 'valueChange', true);
+    expect(screen.queryByLabelText('Backup text')).toBeNull();
     await fireEvent.changeText(screen.getByLabelText('Password'), 'secret1');
     await fireEvent.changeText(screen.getByLabelText('Confirm password'), 'secret1');
     await fireEvent.press(screen.getByText('Create encrypted backup'));
@@ -130,6 +133,9 @@ describe('BackupSettingsScreen', () => {
 
   it('verifies a backup and restores it in merge mode, refreshing queries and widget', async () => {
     await render(<BackupSettingsScreen />);
+    await fireEvent.press(screen.getByRole('radio', { name: 'Restore' }));
+    expect(screen.queryByLabelText('Include API keys and tokens')).toBeNull();
+    expect(screen.queryByText(/Restoring never sends/)).toBeNull();
     await fireEvent.changeText(screen.getByLabelText('Backup text'), '  encrypted-json  ');
     await fireEvent.changeText(screen.getByLabelText('Backup password'), 'secret1');
     await fireEvent.press(screen.getByText('Verify backup'));
@@ -161,6 +167,7 @@ describe('BackupSettingsScreen', () => {
       needsSignIn: 0,
     });
     await render(<BackupSettingsScreen />);
+    await fireEvent.press(screen.getByRole('radio', { name: 'Restore' }));
     await fireEvent.changeText(screen.getByLabelText('Backup text'), 'encrypted-json');
     await fireEvent.changeText(screen.getByLabelText('Backup password'), 'secret1');
     await fireEvent.press(screen.getByText('Replace all'));
@@ -187,6 +194,7 @@ describe('BackupSettingsScreen', () => {
       new BackupError('wrong-password', 'Wrong password, or the backup was modified.'),
     );
     await render(<BackupSettingsScreen />);
+    await fireEvent.press(screen.getByRole('radio', { name: 'Restore' }));
     await fireEvent.changeText(screen.getByLabelText('Backup text'), 'encrypted-json');
     await fireEvent.changeText(screen.getByLabelText('Backup password'), 'bad password');
     await fireEvent.press(screen.getByText('Verify backup'));

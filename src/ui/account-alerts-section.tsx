@@ -94,7 +94,6 @@ export function AccountAlertsSection({
               key={`${keyOf(m)}:${threshold ?? 'off'}`}
               label={t('Budget limit ({unit})', { unit: m.kind.unit })}
               placeholder={t('Optional')}
-              hint={t('Shows a progress bar and alerts when spend reaches this amount.')}
               threshold={threshold}
               onCommit={(next) =>
                 onSetThresholdRule({ meter: m, kind: 'spend-over', threshold: next })
@@ -110,13 +109,11 @@ export function AccountAlertsSection({
 function ThresholdField({
   label,
   placeholder,
-  hint,
   threshold,
   onCommit,
 }: {
   label: string;
   placeholder: string;
-  hint?: string;
   threshold?: number;
   onCommit: (threshold: number | null) => void;
 }) {
@@ -132,7 +129,6 @@ function ThresholdField({
   return (
     <Field
       label={label}
-      hint={hint}
       value={text}
       onChangeText={setText}
       onBlur={commit}

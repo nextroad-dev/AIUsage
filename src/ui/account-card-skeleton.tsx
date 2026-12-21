@@ -7,9 +7,9 @@ import { useT } from '@/i18n';
 import { useBreathe } from '@/ui/skeleton';
 
 /**
- * Placeholder that mirrors the AccountCard's one-line header and meter rows while the first
- * snapshot loads, with the shared breathing pulse (`useBreathe`). It reports no progress value,
- * since none is known yet.
+ * Placeholder that mirrors the AccountCard's rounded inset card, one-line header and meter rows
+ * while the first snapshot loads, with the shared breathing pulse (`useBreathe`). It reports no
+ * progress value, since none is known yet.
  */
 export function AccountCardSkeleton() {
   const theme = useTheme();
@@ -18,7 +18,15 @@ export function AccountCardSkeleton() {
   const breathe = useBreathe();
 
   return (
-    <Animated.View style={[styles.root, breathe]} accessible accessibilityLabel={t('Loading…')}>
+    <Animated.View
+      style={[
+        styles.root,
+        { backgroundColor: theme.backgroundElement, borderColor: theme.border },
+        breathe,
+      ]}
+      accessible
+      accessibilityLabel={t('Loading…')}
+    >
       <View style={styles.header}>
         <View style={[styles.icon, block]} />
         <View style={[styles.line, styles.title, block]} />
@@ -36,14 +44,19 @@ export function AccountCardSkeleton() {
 }
 
 const styles = StyleSheet.create({
-  root: { gap: Spacing.two },
+  root: {
+    borderWidth: 1,
+    borderRadius: Radius.card,
+    padding: Spacing.three,
+    gap: Spacing.two,
+  },
   header: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two },
   meter: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two, minHeight: 24 },
   line: { height: 12, borderRadius: Radius.pill },
-  title: { width: 96 },
+  title: { width: 104 },
   plan: { width: 48 },
   label: { width: 76 },
   value: { width: 96 },
-  icon: { width: 20, height: 20, borderRadius: Radius.control },
+  icon: { width: 22, height: 22, borderRadius: Radius.control - 2 },
   track: { flex: 1, height: 6, borderRadius: Radius.pill },
 });

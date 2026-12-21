@@ -100,7 +100,6 @@ function CurrencySettings() {
             onSubmitEditing={commitRate}
             keyboardType="decimal-pad"
             returnKeyType="done"
-            hint={t('Used locally to combine USD and CNY monthly totals.')}
           />
           {rateInvalid ? (
             <ThemedText type="small" style={{ color: theme.bad }}>

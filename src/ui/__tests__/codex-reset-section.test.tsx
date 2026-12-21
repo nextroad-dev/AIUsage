@@ -48,7 +48,8 @@ it('shows only the 24- and 48-hour reset chances, each with its band, and one so
   expect(screen.getByText('Reset chance')).toBeTruthy();
   expect(screen.getByLabelText('Next 24 hours: 15%, Possible')).toBeTruthy();
   expect(screen.getByLabelText('Next 48 hours: 28%, Possible')).toBeTruthy();
-  expect(screen.getByText(/A global reset does not guarantee your personal quota/)).toBeTruthy();
+  expect(screen.queryByText(/A global reset does not guarantee your personal quota/)).toBeNull();
+  expect(screen.getByText('Turn off reset chance')).toBeTruthy();
   expect(screen.queryByText(/confidence/i)).toBeNull();
   await fireEvent.press(screen.getByRole('link', { name: 'Data: codex-reset.com' }));
   expect(open).toHaveBeenCalledWith('https://codex-reset.com/');
@@ -95,6 +96,7 @@ it.each(['en', 'zh'] as const)(
     await render(<CodexResetSection now={NOW} />);
     expect(useForecast).not.toHaveBeenCalled();
     expect(screen.queryByText('15%')).toBeNull();
+    expect(screen.queryByText(/See how likely OpenAI/)).toBeNull();
     await fireEvent.press(screen.getByText(locale === 'zh' ? '开启' : 'Turn on'));
     const [, message, buttons] = alert.mock.calls[0];
     expect(message).toContain('codex-reset.com');

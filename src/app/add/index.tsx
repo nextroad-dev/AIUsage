@@ -19,13 +19,12 @@ export default function AddAccountScreen() {
   const shown = matchProviders(providers.filter(isConnectableProvider), query, (p) => t(p.name));
   const connectHint = (c: ProviderMeta['connect']) =>
     c === 'relay'
-      ? t('Site address + API key')
+      ? t('Relays')
       : c === 'customSpec'
-        ? t('JSON spec + API key')
+        ? t('JSON')
         : c && c !== 'apiKey'
           ? t('Sign in')
           : t('API key');
-  const hint = (p: ProviderMeta) => (p.discoveryHint ? t(p.discoveryHint) : connectHint(p.connect));
 
   return (
     <Screen safeTop={false}>
@@ -48,8 +47,7 @@ export default function AddAccountScreen() {
               <Row
                 leading={<ProviderIcon providerId={p.id} label={p.name} />}
                 title={t(p.name)}
-                hint={hint(p)}
-                accessibilityHint={hint(p)}
+                value={connectHint(p.connect)}
                 onPress={() =>
                   router.push(
                     p.connect === 'relay'

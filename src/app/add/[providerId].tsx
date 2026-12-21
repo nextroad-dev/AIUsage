@@ -168,13 +168,6 @@ export default function AddProviderScreen() {
   return (
     <Screen safeTop={false}>
       <Stack.Screen options={{ title: meta.name }} />
-      {meta.note && (
-        <Band>
-          <ThemedText type="small" themeColor="textSecondary">
-            {t(meta.note)}
-          </ThemedText>
-        </Band>
-      )}
       {browserMissing && (
         <Band entering={enterFade}>
           <ThemedText type="small" themeColor="textSecondary">
@@ -260,7 +253,6 @@ export default function AddProviderScreen() {
               textContentType="password"
               editable={!busy}
               placeholder={isToken ? 'github_pat_…' : 'sk-…'}
-              hint={t('Stored in the device Keychain. Prefer a read-only key.')}
             />
             <Button
               title={reconnect ? t('Check and reconnect') : t('Check and add')}

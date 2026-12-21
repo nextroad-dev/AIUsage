@@ -3,7 +3,7 @@ import { useCallback, useState } from 'react';
 import { Alert, Pressable, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 
-import { Band, Section } from '@/components/section';
+import { Band, Row, Section } from '@/components/section';
 import { Screen } from '@/components/screen';
 import { ThemedText } from '@/components/themed-text';
 import { Spacing } from '@/constants/theme';
@@ -23,7 +23,7 @@ import { useTheme } from '@/hooks/use-theme';
 import { isConnectableProvider } from '@/providers/registry';
 import { AccountAlertsSection } from '@/ui/account-alerts-section';
 import { renewalInfo } from '@/ui/account-card';
-import { Button, Field } from '@/ui/controls';
+import { Button, Field, Segmented } from '@/ui/controls';
 import { haptics } from '@/ui/haptics';
 import { MeterRow } from '@/ui/meter-row';
 import { unlimitedKeyHint } from '@/ui/relay-hints';
@@ -77,6 +77,7 @@ export default function AccountDetailScreen() {
   const closeNotice = useCallback(() => setNotice(undefined), []);
   const actions = useAccountActions();
   const { rules, set: setOverride, setThresholdRule } = useAlertOverrides(accountId);
+  const [tab, setTab] = useState<'usage' | 'settings'>('usage');
   const [renaming, setRenaming] = useState(false);
   const [name, setName] = useState('');
 
@@ -103,6 +104,25 @@ export default function AccountDetailScreen() {
     : undefined;
   const manualRenewal =
     !v.snapshot?.renewsAt && v.manualRenewsAt ? renewalInfo(v, now, t) : undefined;
+  const plan = v.snapshot?.plan ? formatPlan(v.snapshot.plan) : v.account.manual?.planName;
+  const caption = [v.account.label !== providerName ? v.account.label : undefined, plan]
+    .filter((x): x is string => !!x)
+    .join(' · ');
+  const relayMetaText =
+    v.account.providerId === 'relay' &&
+    v.relayMeta &&
+    (v.relayMeta.version || v.relayMeta.latencyMs !== undefined)
+      ? [v.relayMeta.version, v.relayMeta.latencyMs !== undefined ? `${v.relayMeta.latencyMs} ms` : undefined]
+          .filter(Boolean)
+          .join(' · ')
+      : undefined;
+  const updatedText =
+    v.source === 'auto'
+      ? status.lastSuccessAt
+        ? t('Updated {ago}', { ago: formatAgo(status.lastSuccessAt, now.getTime(), t) })
+        : undefined
+      : t('Historical account (read-only)');
+  const metaLine = [updatedText, relayMetaText].filter(Boolean).join(' · ');
 
   const confirmRemove = () =>
     Alert.alert(t('Remove this account?'), t('Its credentials and usage history are deleted.'), [
@@ -160,68 +180,62 @@ export default function AccountDetailScreen() {
       {notice ? <RefreshNotice summary={notice} onClose={closeNotice} /> : null}
 
       <Band>
-        <View style={{ alignItems: 'flex-start', gap: Spacing.two }}>
-          <ProviderIcon providerId={v.account.providerId} label={providerName} size={32} />
-          <View style={{ flexShrink: 1 }}>
-            <ThemedText type="subtitle">{providerName}</ThemedText>
-            {v.account.providerId === 'relay' &&
-            v.relayMeta &&
-            (v.relayMeta.version || v.relayMeta.latencyMs !== undefined) ? (
-              <ThemedText type="small" themeColor="textSecondary">
-                {[
-                  v.relayMeta.version,
-                  v.relayMeta.latencyMs !== undefined ? `${v.relayMeta.latencyMs} ms` : undefined,
-                ]
-                  .filter(Boolean)
-                  .join(' · ')}
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: Spacing.two }}>
+          <ProviderIcon providerId={v.account.providerId} label={providerName} size={36} />
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <ThemedText type="subtitle" numberOfLines={1}>
+              {providerName}
+            </ThemedText>
+            {caption ? (
+              <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
+                {caption}
               </ThemedText>
-            ) : null}
-            {[
-              v.account.label !== providerName ? v.account.label : undefined,
-              v.snapshot?.plan ? formatPlan(v.snapshot.plan) : v.account.manual?.planName,
-            ].filter(Boolean).length > 0 ? (
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: Spacing.two }}>
-                {[
-                  v.account.label !== providerName ? v.account.label : undefined,
-                  v.snapshot?.plan ? formatPlan(v.snapshot.plan) : v.account.manual?.planName,
-                ]
-                  .filter((x): x is string => !!x)
-                  .map((part) => (
-                    <ThemedText key={part} type="small" themeColor="textSecondary">
-                      {part}
-                    </ThemedText>
-                  ))}
-              </View>
             ) : null}
           </View>
-        </View>
-        <StatusBadge status={status} now={now} />
-        {v.source === 'auto' ? (
-          status.lastSuccessAt ? (
-            <ThemedText type="small" themeColor="textSecondary">
-              {t('Updated {ago}', { ago: formatAgo(status.lastSuccessAt, now.getTime(), t) })}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={
+              v.favorite ? t('Remove from favorites') : t('Add to favorites')
+            }
+            accessibilityState={{ selected: !!v.favorite }}
+            hitSlop={10}
+            onPress={() => {
+              haptics.tap();
+              void actions.setFavorite(accountId, !v.favorite);
+            }}
+            style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
+          >
+            <ThemedText
+              type="subtitle"
+              style={{ color: v.favorite ? theme.warn : theme.textSecondary }}
+            >
+              {v.favorite ? '★' : '☆'}
             </ThemedText>
-          ) : null
-        ) : (
-          <ThemedText type="small" themeColor="textSecondary">
-            {t('Historical account (read-only)')}
-          </ThemedText>
-        )}
+          </Pressable>
+        </View>
+        <View
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: Spacing.two,
+          }}
+        >
+          <StatusBadge status={status} now={now} />
+          {metaLine ? (
+            <ThemedText type="small" themeColor="textSecondary" style={{ flexShrink: 1 }}>
+              {metaLine}
+            </ThemedText>
+          ) : null}
+        </View>
         {status.kind === 'authExpired' ? (
           canReconnect ? (
-            <>
-              <ThemedText type="small">
-                {t(
-                  'The credential was rejected. Update the connection to keep your history and settings.',
-                )}
-              </ThemedText>
-              <Button
-                title={signInAgain ? t('Sign in again') : t('Update key')}
-                onPress={() => router.push(`/reconnect/${accountId}`)}
-              />
-            </>
+            <Button
+              title={signInAgain ? t('Sign in again') : t('Update key')}
+              onPress={() => router.push(`/reconnect/${accountId}`)}
+            />
           ) : (
-            <ThemedText type="small">
+            <ThemedText type="small" themeColor="textSecondary">
               {t('The credential was rejected. Remove and add the account again.')}
             </ThemedText>
           )
@@ -232,119 +246,124 @@ export default function AccountDetailScreen() {
         ) : null}
       </Band>
 
-      {meters.length > 0 && (
-        <Section
-          title={t('Meters')}
-          footer={
-            // a relay key without a ceiling only reports spending: explain how to get the rest
-            v.account.providerId === 'relay' &&
-            meters.some((m) => m.kind.type === 'amount' && m.kind.limit === undefined)
-              ? unlimitedKeyHint(
-                  v.relayMeta?.type ?? (v.snapshot?.plan === 'New API' ? 'new-api' : 'unknown'),
-                  t,
-                )
-              : undefined
-          }
-        >
-          {meters.map((m) => (
-            <ExpandableMeter key={keyOf(m)} meter={m} now={now} view={v} />
-          ))}
-        </Section>
-      )}
-
-      <SubscriptionSection
-        key={`${accountId}:${v.price?.amount ?? ''}:${v.price?.currency ?? ''}:${v.price?.cycle ?? ''}`}
-        price={v.price}
-        providerRenewal={providerRenewal}
-        manualRenewsAt={v.manualRenewsAt}
-        onSavePrice={(p) => {
-          const same =
-            p?.amount === v.price?.amount &&
-            p?.currency === v.price?.currency &&
-            (p?.cycle ?? 'monthly') === (v.price?.cycle ?? 'monthly');
-          if (same) return;
-          void actions.setPrice(accountId, p);
-        }}
-        onSaveManualRenewal={(iso) => {
-          if (iso === (v.manualRenewsAt ?? null)) return;
-          void actions.setManualRenewal(accountId, iso);
-        }}
+      <Segmented<'usage' | 'settings'>
+        options={[
+          { value: 'usage', label: t('Usage') },
+          { value: 'settings', label: t('Settings') },
+        ]}
+        value={tab}
+        onChange={setTab}
       />
 
-      {manualRenewal ? (
-        <Band>
-          {manualRenewal.soon ? (
-            <Notice color={theme.warn}>{manualRenewal.text}</Notice>
-          ) : (
-            <ThemedText type="small">{manualRenewal.text}</ThemedText>
+      {tab === 'usage' ? (
+        <>
+          {meters.length > 0 && (
+            <Section title={t('Meters')}>
+              {meters.map((m) => (
+                <ExpandableMeter key={keyOf(m)} meter={m} now={now} view={v} />
+              ))}
+              {/* a relay key without a ceiling only reports spending: explain how to get the rest */}
+              {v.account.providerId === 'relay' &&
+              meters.some((m) => m.kind.type === 'amount' && m.kind.limit === undefined) ? (
+                <Notice color={theme.warn}>
+                  {unlimitedKeyHint(
+                    v.relayMeta?.type ?? (v.snapshot?.plan === 'New API' ? 'new-api' : 'unknown'),
+                    t,
+                  )}
+                </Notice>
+              ) : null}
+            </Section>
           )}
-        </Band>
-      ) : null}
 
-      {v.account.providerId === 'codex' ? <CodexResetSection now={now} /> : null}
-
-      {v.source === 'auto' ? (
-        <AccountAlertsSection
-          accountId={accountId}
-          meters={meters}
-          rules={rules}
-          onSetRatioOverride={setOverride}
-          onSetThresholdRule={setThresholdRule}
-        />
-      ) : null}
-
-      {renaming ? (
-        <Band key="rename" exiting={exitFade}>
-          <Field
-            label={t('Name')}
-            value={name}
-            onChangeText={setName}
-            autoCapitalize="sentences"
-            autoFocus
-            returnKeyType="done"
-            onSubmitEditing={save}
-          />
-          <Button title={t('Save')} onPress={save} />
-          <Button title={t('Cancel')} kind="secondary" onPress={() => setRenaming(false)} />
-        </Band>
+          {v.account.providerId === 'codex' ? <CodexResetSection now={now} /> : null}
+        </>
       ) : (
-        <Animated.View key="manage" exiting={exitFade}>
-          <Section title={t('Manage')}>
-            <Button
-              title={v.favorite ? t('Remove from favorites') : t('Add to favorites')}
-              kind="secondary"
-              onPress={() => void actions.setFavorite(accountId, !v.favorite)}
-            />
-            <Button
-              title={t('Rename')}
-              kind="secondary"
-              onPress={() => {
-                setName(v.account.label);
-                setRenaming(true);
-              }}
-            />
-            {v.source === 'auto' ? (
-              <Button
-                title={v.paused ? t('Resume refresh') : t('Pause refresh')}
-                kind="secondary"
-                onPress={() => void actions.setPaused(accountId, !v.paused)}
-              />
-            ) : null}
-            {canReconnect ? (
-              <Button
-                title={t('Update connection')}
-                kind="secondary"
-                onPress={() => router.push(`/reconnect/${accountId}`)}
-              />
-            ) : null}
-          </Section>
-        </Animated.View>
-      )}
+        <>
+          <SubscriptionSection
+            key={`${accountId}:${v.price?.amount ?? ''}:${v.price?.currency ?? ''}:${v.price?.cycle ?? ''}`}
+            price={v.price}
+            providerRenewal={providerRenewal}
+            manualRenewsAt={v.manualRenewsAt}
+            onSavePrice={(p) => {
+              const same =
+                p?.amount === v.price?.amount &&
+                p?.currency === v.price?.currency &&
+                (p?.cycle ?? 'monthly') === (v.price?.cycle ?? 'monthly');
+              if (same) return;
+              void actions.setPrice(accountId, p);
+            }}
+            onSaveManualRenewal={(iso) => {
+              if (iso === (v.manualRenewsAt ?? null)) return;
+              void actions.setManualRenewal(accountId, iso);
+            }}
+          />
 
-      {/* the destructive action stands apart from everything else, last on the page */}
-      <Section footer={t('Its credentials and usage history are deleted.')}>
-        <Button title={t('Remove account')} kind="destructive" onPress={confirmRemove} />
-      </Section>
+          {manualRenewal ? (
+            <Band>
+              {manualRenewal.soon ? (
+                <Notice color={theme.warn}>{manualRenewal.text}</Notice>
+              ) : (
+                <ThemedText type="small">{manualRenewal.text}</ThemedText>
+              )}
+            </Band>
+          ) : null}
+
+          {v.source === 'auto' ? (
+            <AccountAlertsSection
+              accountId={accountId}
+              meters={meters}
+              rules={rules}
+              onSetRatioOverride={setOverride}
+              onSetThresholdRule={setThresholdRule}
+            />
+          ) : null}
+
+          <Section title={t('Manage')}>
+            {renaming ? (
+              <Animated.View key="rename" exiting={exitFade} style={{ gap: Spacing.two }}>
+                <Field
+                  label={t('Name')}
+                  value={name}
+                  onChangeText={setName}
+                  autoCapitalize="sentences"
+                  autoFocus
+                  returnKeyType="done"
+                  onSubmitEditing={save}
+                />
+                <Button title={t('Save')} onPress={save} />
+                <Button title={t('Cancel')} kind="secondary" onPress={() => setRenaming(false)} />
+              </Animated.View>
+            ) : (
+              <>
+                <Row
+                  title={t('Rename')}
+                  onPress={() => {
+                    setName(v.account.label);
+                    setRenaming(true);
+                  }}
+                />
+                {canReconnect ? (
+                  <Row
+                    title={t('Update connection')}
+                    onPress={() => router.push(`/reconnect/${accountId}`)}
+                  />
+                ) : null}
+                {v.source === 'auto' ? (
+                  <Row
+                    title={v.paused ? t('Resume refresh') : t('Pause refresh')}
+                    onPress={() => void actions.setPaused(accountId, !v.paused)}
+                  />
+                ) : null}
+              </>
+            )}
+          </Section>
+
+          {/* the destructive action stands apart from everything else, last on the page */}
+          <Section>
+            <Button title={t('Remove account')} kind="destructive" onPress={confirmRemove} />
+          </Section>
+        </>
+      )}
     </Screen>
   );
 }

@@ -49,7 +49,9 @@ export function MeterRow({
   }
   return (
     <View style={styles.row}>
-      <ThemedText type="smallBold">{meterTitle(effective, t)}</ThemedText>
+      <ThemedText type="smallBold" style={styles.detailTitle}>
+        {meterTitle(effective, t)}
+      </ThemedText>
       <WindowBar
         fraction={window.fraction}
         color={color}
@@ -221,14 +223,15 @@ export function CompactRow({
 }
 
 const styles = StyleSheet.create({
-  row: { gap: Spacing.one, paddingVertical: Spacing.one },
+  row: { gap: Spacing.one, paddingVertical: Spacing.half },
+  detailTitle: { marginBottom: Spacing.half },
   number: { fontVariant: ['tabular-nums'] },
   compact: { gap: Spacing.half },
   stack: { gap: Spacing.one },
   line: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two, minHeight: 24 },
-  flex: { flex: 1 },
+  flex: { flex: 1, minWidth: 0 },
   // a minimum, not a fixed width: a longer name widens its own column instead of being cut off
   title: { minWidth: 88, flexShrink: 0 },
-  value: { minWidth: 40, textAlign: 'right' },
-  reset: { minWidth: 52, textAlign: 'right' },
+  value: { minWidth: 40, textAlign: 'right', flexShrink: 0 },
+  reset: { minWidth: 52, textAlign: 'right', flexShrink: 0 },
 });

@@ -50,11 +50,6 @@ export function CodexResetSection({ now }: { now: Date }) {
   if (!preference.enabled) {
     return (
       <Section title={t('Reset chance')}>
-        <ThemedText type="small" themeColor="textSecondary">
-          {t(
-            "See how likely OpenAI is to reset everyone's Codex limits early. Data comes from codex-reset.com, an independent site; you confirm before anything is requested.",
-          )}
-        </ThemedText>
         <Button
           kind="secondary"
           title={t('Turn on')}
@@ -84,12 +79,7 @@ function ResetChance({
   const stale = !!entry && isDataStale(entry, forecast?.updated_at, now.getTime());
 
   return (
-    <Section
-      title={t('Reset chance')}
-      footer={t(
-        'Independent prediction, not an OpenAI quota API. A global reset does not guarantee your personal quota will recover.',
-      )}
-    >
+    <Section title={t('Reset chance')}>
       {forecast ? (
         <View style={styles.pair}>
           <Chance label={t('Next 24 hours')} percent={forecast.probabilities.rounded_24h} />

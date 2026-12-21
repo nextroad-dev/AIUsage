@@ -107,6 +107,9 @@ describe('connection screens', () => {
       'Track by hand for now',
     ])
       expect(screen.queryByText(name)).toBeNull();
+    expect(screen.getAllByText('Relays').length).toBeGreaterThan(0);
+    expect(screen.getByText('JSON')).toBeTruthy();
+    expect(screen.queryByText(/Subscription quota ·/)).toBeNull();
   });
 
   it.each(['claude', 'cursor', 'opencode'])(
@@ -276,7 +279,7 @@ describe('connection screens', () => {
       },
     };
     await render(<AccountDetailScreen />);
-    expect(screen.getByText('v1.0.0 · 120 ms')).toBeTruthy();
+    expect(screen.getByText(/v1\.0\.0 · 120 ms/)).toBeTruthy();
     expect(screen.getByText(/Tokens page/)).toBeTruthy();
   });
 
@@ -317,6 +320,10 @@ describe('connection screens', () => {
       for (const name of ['Record usage', 'Edit plan', 'Refresh now', 'Cookie', 'Save'])
         expect(screen.queryByText(name)).toBeNull();
       expect(screen.getByText('Meters')).toBeTruthy();
+      expect(screen.queryByText('Remove account')).toBeNull();
+      await fireEvent.press(screen.getByText('Settings'));
+      expect(screen.getByText('Manage')).toBeTruthy();
+      expect(screen.getByText('Rename')).toBeTruthy();
       expect(screen.getByText('Remove account')).toBeTruthy();
       expect(mockRefresh).not.toHaveBeenCalled();
     },

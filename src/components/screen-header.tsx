@@ -31,7 +31,7 @@ export function ScreenHeader({
           {accessory}
         </View>
         {subtitle ? (
-          <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
+          <ThemedText type="caption" themeColor="textSecondary" numberOfLines={1}>
             {subtitle}
           </ThemedText>
         ) : null}
@@ -48,7 +48,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: Spacing.three,
   },
-  text: { flexShrink: 1 },
+  text: { flexShrink: 1, gap: Spacing.half },
   lead: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two, flexShrink: 1 },
   title: { flexShrink: 1 },
 });

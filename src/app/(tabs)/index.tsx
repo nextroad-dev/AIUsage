@@ -1,6 +1,6 @@
 import { useRouter } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
-import { View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 
 import { Band } from '@/components/section';
@@ -33,11 +33,7 @@ import { useUpdateNotice } from '@/data/update-check';
 import { ResetChanceLine } from '@/ui/reset-chance-line';
 import { useCodexResetPreference } from '@/data/codex-reset/preferences';
 import { enterFade, enterItem, exitFade, layoutShift } from '@/ui/motion';
-import {
-  filterOverviewViews,
-  OverviewFilterBar,
-  type OverviewFilter,
-} from '@/ui/overview-filter';
+import { filterOverviewViews, OverviewFilterBar, type OverviewFilter } from '@/ui/overview-filter';
 
 export default function OverviewScreen() {
   const router = useRouter();
@@ -100,6 +96,7 @@ export default function OverviewScreen() {
   // several Codex accounts would otherwise repeat them
   const codexCount = list.filter((v) => v.account.providerId === 'codex').length;
   const sharedOdds = codexCount > 1 && resetOdds.enabled;
+  const hasSummary = totals.length > 0 || !!renewal;
 
   return (
     <Screen onRefresh={() => refreshNow('pull')} refreshing={pulling}>
@@ -134,37 +131,45 @@ export default function OverviewScreen() {
         </Band>
       ) : null}
 
-      {/* the summary appears only with something to say: a priced plan or an upcoming plan end */}
-      {totals.length > 0 || renewal || sharedOdds ? (
-        <Band entering={enterFade} layout={layoutShift} style={{ gap: Spacing.one }}>
-          {totals.length > 0 ? (
-            <>
-              <ThemedText type="small" themeColor="textSecondary">
-                {t('Subscriptions per month')}
-              </ThemedText>
-              <ThemedText type="subtitle">
-                {totals.map(([currency, sum]) => formatAmount(sum, currency)).join(' + ')}
-              </ThemedText>
-              {converted ? (
-                <ThemedText type="small" themeColor="textSecondary">
-                  {t('Approx. {amount}/mo', {
-                    amount: formatAmount(converted.amount, converted.currency),
-                  })}
-                </ThemedText>
+      {/* compact KPI card: monthly total and next renewal side by side, odds under a hairline */}
+      {hasSummary || sharedOdds ? (
+        <Band entering={enterFade} layout={layoutShift} style={styles.kpi}>
+          {hasSummary ? (
+            <View style={styles.kpiColumns}>
+              {totals.length > 0 ? (
+                <View style={styles.kpiCol}>
+                  <ThemedText type="caption" themeColor="textSecondary">
+                    {t('Subscriptions per month')}
+                  </ThemedText>
+                  <ThemedText type="subtitle" numberOfLines={1} style={styles.kpiAmount}>
+                    {totals.map(([currency, sum]) => formatAmount(sum, currency)).join(' + ')}
+                  </ThemedText>
+                  {converted ? (
+                    <ThemedText type="caption" themeColor="textSecondary" numberOfLines={1}>
+                      {t('Approx. {amount}/mo', {
+                        amount: formatAmount(converted.amount, converted.currency),
+                      })}
+                    </ThemedText>
+                  ) : null}
+                </View>
               ) : null}
-            </>
-          ) : null}
-          {renewal ? (
-            <ThemedText type="small" themeColor="textSecondary">
-              {t('Next plan end: {name}, {date}', {
-                name: renewal.view.meta?.name ?? renewal.view.account.label,
-                date: formatDate(renewal.at),
-              })}
-            </ThemedText>
+              {renewal ? (
+                <View style={[styles.kpiCol, styles.kpiRenewal]}>
+                  <ThemedText type="caption" themeColor="textSecondary">
+                    {t('Next plan end')}
+                  </ThemedText>
+                  <ThemedText type="smallBold" numberOfLines={1} style={styles.kpiRenewalValue}>
+                    {`${renewal.view.meta?.name ?? renewal.view.account.label} · ${formatDate(
+                      renewal.at,
+                    )}`}
+                  </ThemedText>
+                </View>
+              ) : null}
+            </View>
           ) : null}
           {/* one copy of the global odds for all Codex accounts, part of the summary */}
           {sharedOdds ? (
-            <View style={totals.length > 0 || renewal ? { marginTop: Spacing.two } : undefined}>
+            <View style={hasSummary ? [styles.kpiDivider, { borderTopColor: theme.border }] : null}>
               <ResetChanceLine now={now} heading={t('Codex reset chance')} />
             </View>
           ) : null}
@@ -172,19 +177,14 @@ export default function OverviewScreen() {
       ) : null}
 
       {loading ? (
-        <Band exiting={exitFade}>
+        <Animated.View exiting={exitFade} style={styles.list}>
           <AccountCardSkeleton />
           <AccountCardSkeleton />
-        </Band>
+        </Animated.View>
       ) : null}
 
       {showFilter ? (
-        <OverviewFilterBar
-          views={list}
-          value={filter}
-          onChange={setFilter}
-          nowMs={now.getTime()}
-        />
+        <OverviewFilterBar views={list} value={filter} onChange={setFilter} nowMs={now.getTime()} />
       ) : null}
 
       {list.length > 0 && filtered.length === 0 ? (
@@ -194,7 +194,7 @@ export default function OverviewScreen() {
       ) : null}
 
       {filtered.length > 0 ? (
-        <Band style={{ gap: Spacing.four }} layout={layoutShift}>
+        <View style={styles.list}>
           {/* cards rise in one after another, and slide when the risk order changes */}
           {filtered.map((v, i) => (
             <Animated.View
@@ -215,7 +215,7 @@ export default function OverviewScreen() {
               />
             </Animated.View>
           ))}
-        </Band>
+        </View>
       ) : null}
 
       {empty ? (
@@ -230,3 +230,17 @@ export default function OverviewScreen() {
     </Screen>
   );
 }
+
+const styles = StyleSheet.create({
+  kpi: { gap: Spacing.two, paddingVertical: Spacing.three - Spacing.one },
+  kpiColumns: { flexDirection: 'row', alignItems: 'flex-start', gap: Spacing.three },
+  kpiCol: { flex: 1, minWidth: 0, gap: Spacing.half },
+  kpiRenewal: { alignItems: 'flex-end' },
+  kpiAmount: { fontVariant: ['tabular-nums'] },
+  kpiRenewalValue: { textAlign: 'right', fontVariant: ['tabular-nums'] },
+  kpiDivider: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingTop: Spacing.two,
+  },
+  list: { gap: Spacing.two + 4 },
+});

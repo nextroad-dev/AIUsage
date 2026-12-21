@@ -78,7 +78,6 @@ export function SubscriptionSection({
         keyboardType="decimal-pad"
         returnKeyType="done"
         placeholder={t('Optional')}
-        hint={t('Used for the monthly total on the overview.')}
       />
       {/* the billing cycle and currency belong to the price: offered once there is a price */}
       {amount.trim() ? (
@@ -129,7 +128,6 @@ export function SubscriptionSection({
             onSubmitEditing={commitRenewal}
             placeholder="YYYY-MM-DD"
             returnKeyType="done"
-            hint={t('Optional. Used for renewal reminders and overview.')}
           />
           {renewalInvalid ? (
             <ThemedText type="small" style={{ color: theme.bad }}>

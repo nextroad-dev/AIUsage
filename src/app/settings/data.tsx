@@ -83,10 +83,7 @@ export default function DataSettingsScreen() {
 
   return (
     <Screen safeTop={false}>
-      <Section
-        title={t('Security')}
-        footer={t('Require Face ID or fingerprint after leaving the app for 30 seconds.')}
-      >
+      <Section title={t('Security')}>
         <ToggleRow
           label={t('App lock')}
           value={biometricLock}
@@ -96,17 +93,10 @@ export default function DataSettingsScreen() {
           disabled={authenticating}
         />
       </Section>
-      <Section
-        title={t('Backup')}
-        footer={t('Export an encrypted backup on this device, or restore one onto a new phone.')}
-      >
+      <Section title={t('Backup')}>
         <Row title={t('Backup & restore')} onPress={() => router.push('/settings/backup')} />
       </Section>
-      <Section
-        footer={t(
-          'Accounts, credentials and usage history live only on this device. Nothing is sent to any server of ours.',
-        )}
-      >
+      <Section>
         <Button title={t('Delete all data')} kind="destructive" onPress={confirmClear} />
       </Section>
     </Screen>

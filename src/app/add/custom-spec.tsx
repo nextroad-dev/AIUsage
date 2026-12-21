@@ -78,7 +78,6 @@ export default function AddCustomSpecScreen() {
   const [result, setResult] = useState<ValidationResult | null>(null);
   const [saveError, setSaveError] = useState<string>();
 
-  const activeTemplate = CUSTOM_SPEC_TEMPLATES.find((template) => template.id === templateId);
   const parsed = specText.trim() ? parseCustomSpecJson(specText) : undefined;
   const specError = parsed && !parsed.ok ? parsed.error : undefined;
 
@@ -163,14 +162,6 @@ export default function AddCustomSpecScreen() {
 
   return (
     <Screen safeTop={false}>
-      <Band>
-        <ThemedText type="small" themeColor="textSecondary">
-          {t(
-            'Send an API key to your own JSON endpoint and map its response to usage meters. No code runs; only the URLs in the spec are requested.',
-          )}
-        </ThemedText>
-      </Band>
-
       <View style={{ gap: Spacing.two }}>
         <Segmented
           label={t('Template')}
@@ -181,11 +172,6 @@ export default function AddCustomSpecScreen() {
           value={templateId}
           onChange={pickTemplate}
         />
-        {activeTemplate ? (
-          <ThemedText type="small" themeColor="textSecondary">
-            {t(activeTemplate.description)}
-          </ThemedText>
-        ) : null}
       </View>
 
       <Field
@@ -210,7 +196,6 @@ export default function AddCustomSpecScreen() {
         secureTextEntry
         textContentType="password"
         editable={!saving}
-        hint={t('Stored in the device Keychain. Prefer a read-only key.')}
       />
       <SpecJsonField
         label={t('Spec JSON')}

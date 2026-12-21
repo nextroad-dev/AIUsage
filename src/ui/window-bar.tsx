@@ -126,5 +126,13 @@ const styles = StyleSheet.create({
   thin: { height: 6 },
   fill: { height: '100%', borderRadius: Radius.pill },
   // translucent so it reads on both the empty track and the coloured fill
-  pace: { position: 'absolute', top: 0, bottom: 0, width: 2, marginLeft: -1, opacity: 0.45 },
+  pace: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    width: 2,
+    marginLeft: -1,
+    borderRadius: Radius.pill,
+    opacity: 0.45,
+  },
 });
