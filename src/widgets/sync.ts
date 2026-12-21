@@ -5,7 +5,9 @@ import { usedFraction, visibleMeters } from '@/core/meter-utils';
 import type { Meter } from '@/core/types';
 import { sortViews, type AccountView } from '@/data/summary';
 import { t as translate } from '@/i18n';
+import { buildAndroidWidgetPayload } from '@/widgets/android-payload';
 import type { UsageWidgetProps, WidgetMeter } from '@/widgets/usage-widget';
+import { androidWidgetNativeModule } from '../../modules/usage-android-widget';
 
 const SHORT: Record<string, string> = {
   session: '5h',
@@ -39,7 +41,7 @@ export function widgetProps(
   at: number,
   t: typeof translate = translate,
 ): UsageWidgetProps {
-  const accounts = sortViews(views.filter((v) => v.source === 'auto' && v.snapshot))
+  const accounts = sortViews(views.filter((v) => v.source === 'auto' && v.snapshot && !v.paused))
     .slice(0, 3)
     .map((v) => ({
       name: v.account.label || v.meta?.name || v.account.providerId,
@@ -76,11 +78,21 @@ export function widgetTimeline(
 }
 
 /**
- * Push fresh data to the widget. Never throws: widgets are optional on every platform but iOS.
- * The widget module is loaded only when its native side exists — Expo Go and builds made before
+ * Push fresh data to the widget. Never throws: widgets are optional on every platform.
+ * The iOS widget module is loaded only when its native side exists — Expo Go and builds made before
  * the widget extension was added don't have it, and importing it there throws at module load.
  */
 export async function syncWidget(views: AccountView[], now: Date): Promise<void> {
+  if (Platform.OS === 'android') {
+    try {
+      const mod = androidWidgetNativeModule();
+      if (!mod) return;
+      await mod.updateWidget(JSON.stringify(buildAndroidWidgetPayload(views, now)));
+    } catch {
+      // no Android widget module in this build, or the native update failed
+    }
+    return;
+  }
   if (Platform.OS !== 'ios' || !requireOptionalNativeModule('ExpoWidgets')) return;
   try {
     const { default: UsageWidget } = await import('@/widgets/usage-widget');

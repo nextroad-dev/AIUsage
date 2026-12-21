@@ -149,6 +149,7 @@ export const zh: Record<string, string> = {
   'Open platforms': '开放平台',
   Relays: '中转站',
   Other: '其他',
+  '+{n} more': '还有 {n} 项',
   'New version {version} available': '有新版本 v{version}，点击下载',
   'Dismiss this version': '不再提示此版本',
   'Tip the author': '打赏作者',
@@ -172,6 +173,12 @@ export const zh: Record<string, string> = {
   'New API, Sub2API, One API and other OpenAI-compatible relays: enter the site address and key, the rest is detected.':
     '支持 New API、Sub2API、One API 及其他 OpenAI 兼容中转站：只需填写站点地址和 Key，其余自动识别。',
   'Site address + API key': '站点地址 + API Key',
+  'User ID (optional)': '用户 ID（可选）',
+  'For account-wide balance': '用于查询账户总余额',
+  'Optional. Pair a System Access Token with your User ID on New API / One API to read total account balance.':
+    '可选。在 New API / One API 上搭配系统访问令牌与用户 ID，可读取账户总余额。',
+  'Or enter a System Access Token with your User ID to view the total account balance.':
+    '或输入系统访问令牌与用户 ID，查看账户总余额。',
   'Works with New API, Sub2API, One API and other OpenAI-compatible relays. Only the address and key are needed; the software, site name and balance are detected.':
     '支持 New API、Sub2API、One API 及其他 OpenAI 兼容中转站。只需填写地址和 Key，程序类型、站点名称和余额会自动识别。',
   'Site address': '站点地址',
@@ -230,6 +237,22 @@ export const zh: Record<string, string> = {
   'Manual only': '仅手动',
   'API key': 'API Key',
   'Sign in': '登录',
+  'Custom API': '自定义 API',
+  'JSON spec + API key': 'JSON Spec + API Key',
+  'Paste or edit the spec JSON': '粘贴或编辑 Spec JSON',
+  'Send an API key to your own JSON endpoint and map its response to usage meters. No code runs; only the URLs in the spec are requested.':
+    '将 API Key 发送到你自己的 JSON 接口，并把返回内容映射为用量计量项。不会执行任何代码，只会请求 Spec 中列出的 URL。',
+  Template: '模板',
+  'Spec JSON': 'Spec JSON',
+  Balance: '余额',
+  Percent: '百分比',
+  'Monthly quota': '每月额度',
+  'Show a remaining balance from a JSON field, such as account credits.':
+    '从 JSON 字段显示剩余余额，例如账户额度。',
+  'Show usage against a limit, optionally with a reset time.':
+    '显示用量与上限的对比，可选显示重置时间。',
+  'Show a percentage used, such as a session or weekly window.':
+    '显示已用百分比，例如会话或每周窗口。',
   'Track by hand for now': '暂时手动记录',
   'No usable data source': '没有可用的数据来源',
   'Unknown provider.': '未知的服务商。',
@@ -316,6 +339,7 @@ export const zh: Record<string, string> = {
   'Spend: this month': '花费：本月',
   'Points balance': '积分余额',
   'Available balance': '可用余额',
+  'Recharged balance': '充值余额',
   'API credit balance': 'API 额度余额',
 
   // provider notes
@@ -445,6 +469,12 @@ export const zh: Record<string, string> = {
     '官方 CLI 使用的实验接口，可能变更。',
   'Needs an OpenCode Go subscription; shows Go quota only.':
     '需要 OpenCode Go 订阅，仅显示 Go 用量。',
+  SiliconFlow: '硅基流动',
+  '302.AI': '302.AI',
+  'Enable balance-query permission on the API key in the 302.AI console.':
+    '请在 302.AI 控制台为 API Key 开启余额查询权限。',
+  'Connect any HTTPS JSON usage endpoint using a declarative spec.':
+    '使用声明式 Spec 连接任意 HTTPS JSON 用量接口。',
   'Balance is not available yet.': '暂不支持查看余额。',
   'Anthropic terms block third-party usage collection.': 'Anthropic 条款不允许第三方读取用量。',
   'Cookie sign-in removed; existing accounts are read-only.':
@@ -472,4 +502,113 @@ export const zh: Record<string, string> = {
   Day: '日',
   Week: '周',
   Month: '月',
+
+  // in-place reconnect / update connection
+  'Update connection': '更新连接',
+  'Update key': '更新密钥',
+  Update: '更新',
+  'Check and update': '检查并更新',
+  'Could not update this connection': '无法更新此连接',
+  'Could not update the connection. Please try again.': '无法更新连接，请重试。',
+  'The credential was rejected. Update the connection to keep your history and settings.':
+    '凭据已被拒绝。更新连接以保留历史记录和设置。',
+  'This account cannot be updated here.': '无法在这里更新此账号。',
+  'Replace the credential for {name}. Your name, price, alerts and history stay as they are.':
+    '替换 {name} 的凭据。名称、月费、提醒和历史记录都将保留。',
+
+  // biometric app lock
+  'AI Usage': 'AI Usage',
+  'Unlock AI Usage': '解锁 AI Usage',
+  'Unlock to continue': '解锁以继续',
+  Unlock: '解锁',
+  'Authentication failed. Try again.': '验证失败，请重试。',
+  'Biometric lock unavailable': '生物识别锁不可用',
+  'Set up Face ID, Touch ID or fingerprint in system settings first.':
+    '请先在系统设置中设置面容 ID、触控 ID 或指纹。',
+  'Turn off app lock': '关闭应用锁',
+  Security: '安全',
+  'Require Face ID or fingerprint after leaving the app for 30 seconds.':
+    '离开应用 30 秒后，需要面容 ID 或指纹验证。',
+  'App lock': '应用锁',
+
+  // balance, budget, pace and renewal alerts
+  '{meter} is low': '{meter}余额不足',
+  '{name}: {remaining} left (below {threshold}).': '{name}：仅剩 {remaining}（低于 {threshold}）。',
+  '{meter} reached budget': '{meter}已达预算',
+  '{name}: spent {used} of {limit}.': '{name}：已花费 {used}，预算 {limit}。',
+  '{meter} running fast': '{meter}消耗过快',
+  '{name}: runs out in {time} at this pace.': '{name}：按当前速度将在 {time}后用尽。',
+  'Today {today}': '今日 {today}',
+  'Avg {avg}/day': '日均 {avg}',
+  '~{days}d left': '约剩 {days} 天',
+  'Warn when pace will run out before reset': '按当前速度将在重置前用尽时提醒我',
+  'Low balance alert ({unit})': '低余额提醒（{unit}）',
+  'Budget limit ({unit})': '预算上限（{unit}）',
+  'Shows a progress bar and alerts when spend reaches this amount.':
+    '显示进度条，并在花费达到该金额时提醒。',
+
+  // subscription cycles, manual renewal, currency display and account order
+  'Convert totals to': '将合计折算为',
+  'Enter a rate between 0 and 1000': '请输入 0 到 1000 之间的汇率',
+  'USD to CNY rate': '美元兑人民币汇率',
+  'Used locally to combine USD and CNY monthly totals.': '仅在本地用于合并 USD 和 CNY 的月度合计。',
+  'Move down': '下移',
+  'Move up': '上移',
+  Pause: '暂停',
+  Paused: '已暂停',
+  Resume: '恢复',
+  'Billing cycle': '计费周期',
+  'Enter a valid date as YYYY-MM-DD': '请输入有效日期（YYYY-MM-DD）',
+  'Yearly price': '每年价格',
+  Yearly: '每年',
+  'Renewal / end date': '续费 / 到期日期',
+  'Optional. Used for renewal reminders and overview.': '可选，用于到期提醒和概览展示。',
+  'Approx. {amount}/mo': '折合约 {amount}/月',
+  'Pause refresh': '暂停刷新',
+  'Resume refresh': '恢复刷新',
+
+  // encrypted backup & restore
+  Backup: '备份',
+  'Backup & restore': '备份与恢复',
+  'Export an encrypted backup on this device, or restore one onto a new phone.':
+    '在此设备上导出加密备份，或在新手机上恢复。',
+  Export: '导出',
+  'The backup is encrypted on this device with your password.': '备份会在此设备上用你的密码加密。',
+  'Include API keys and tokens': '包含 API Key 和令牌',
+  'Without keys, a backup keeps account names, prices, renewal dates, custom specs and alerts. Turn this on to also include encrypted API keys and tokens.':
+    '不包含密钥时，备份会保留账号名称、价格、续费日期、自定义 Spec 和提醒。开启后会一并包含加密的 API Key 和令牌。',
+  Password: '密码',
+  'At least 6 characters': '至少 6 个字符',
+  'Confirm password': '确认密码',
+  'Use a password with at least 6 characters.': '密码至少需要 6 个字符。',
+  'Passwords do not match.': '两次输入的密码不一致。',
+  'Create encrypted backup': '创建加密备份',
+  'Backup ready ({n} accounts)': '备份已就绪（{n} 个账号）',
+  'Could not create the backup. Please try again.': '无法创建备份，请重试。',
+  Share: '分享',
+  'Encrypted backup': '加密备份',
+  Restore: '恢复',
+  'Restoring never sends your backup or password off this device.':
+    '恢复过程不会将备份或密码发送到设备之外。',
+  'Backup text': '备份文本',
+  'Paste encrypted backup JSON': '粘贴加密备份 JSON',
+  'Backup password': '备份密码',
+  'Import mode': '导入方式',
+  Merge: '合并',
+  'Replace all': '全部替换',
+  'Replace all data?': '替换所有数据？',
+  'This removes every account and saved setting on this device, then restores the backup.':
+    '这会删除此设备上的所有账号和已保存的设置，然后恢复备份。',
+  'Replace and restore': '替换并恢复',
+  'Verify backup': '验证备份',
+  'Restore backup': '恢复备份',
+  'Paste the backup text and enter its password.': '粘贴备份文本并输入其密码。',
+  'Could not read the backup.': '无法读取备份。',
+  'Could not restore the backup. Please try again.': '无法恢复备份，请重试。',
+  'Wrong password, or the backup was modified.': '密码错误，或备份已被修改。',
+  'This backup was made by a newer version of AI Usage.': '此备份由更新版本的 AI Usage 创建。',
+  'This is not a valid AI Usage backup.': '这不是有效的 AI Usage 备份。',
+  '{n} accounts ({k} with credentials)': '{n} 个账号（其中 {k} 个含凭据）',
+  'Restored {imported} accounts': '已恢复 {imported} 个账号',
+  '{n} accounts need sign-in or key update.': '{n} 个账号需要重新登录或更新密钥。',
 };

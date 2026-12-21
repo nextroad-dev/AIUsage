@@ -1,0 +1,83 @@
+import { formatCountdown } from '@/core/format';
+import { countdown, level, type UsageLevel } from '@/core/meter-utils';
+import type { AccountView } from '@/data/summary';
+import { t as translate } from '@/i18n';
+import { widgetProps } from '@/widgets/sync';
+
+export interface AndroidWidgetMeter {
+  /** translated window name, e.g. "5-hour window" / "5 小时窗口" */
+  label: string;
+  /** short form for tight layouts, e.g. "5h" / "Week" */
+  short: string;
+  /** used fraction 0..1+, or -1 when the meter has no ratio */
+  used: number;
+  /** display text, e.g. "72%" or "—" */
+  pctText: string;
+  level: UsageLevel;
+  /** epoch ms of the next reset; omitted when there is no upcoming reset */
+  resetsAt?: number;
+  /** short localized countdown, e.g. "2h15m", or "" when there is no reset */
+  resetText: string;
+}
+
+export interface AndroidWidgetAccount {
+  name: string;
+  meters: AndroidWidgetMeter[];
+}
+
+export interface AndroidWidgetPayload {
+  version: 1;
+  /** epoch ms when the payload was built */
+  updatedAt: number;
+  /** translated refresh action label */
+  refreshLabel: string;
+  emptyText: string;
+  resetsLabel: string;
+  accounts: AndroidWidgetAccount[];
+}
+
+/** Countdown without spaces ("2d5h" / "2天3小时"), or "Due" once the reset has passed. */
+function shortReset(resetsAt: number | undefined, now: number, t: typeof translate): string {
+  if (resetsAt === undefined) return '';
+  const c = countdown(new Date(resetsAt).toISOString(), new Date(now));
+  if (!c) return '';
+  return c.elapsed ? t('Due') : formatCountdown(c.label, t).replace(/\s+/g, '');
+}
+
+/**
+ * Payload for the Android home screen widget. Shares ranking and filtering with the iOS widget
+ * (`widgetProps`): paused and manual accounts are dropped, each account keeps its two tightest
+ * windows, and accounts are ordered by attention. Display copy is baked in because the native
+ * widget cannot reach the app's i18n dictionary.
+ */
+export function buildAndroidWidgetPayload(
+  views: AccountView[],
+  now: Date,
+  t: typeof translate = translate,
+): AndroidWidgetPayload {
+  const at = now.getTime();
+  const props = widgetProps(views, at, t);
+  return {
+    version: 1,
+    updatedAt: at,
+    refreshLabel: t('Refresh'),
+    emptyText: props.emptyText,
+    resetsLabel: props.resetsLabel,
+    accounts: props.accounts.map((account) => ({
+      name: account.name,
+      meters: account.meters.map((meter) => {
+        const used = Number.isFinite(meter.used) ? meter.used : -1;
+        const resetsAt = meter.resetsAt;
+        return {
+          label: meter.label,
+          short: meter.short,
+          used,
+          pctText: used < 0 ? '—' : `${Math.round(used * 100)}%`,
+          level: used < 0 ? 'unknown' : level(used),
+          ...(resetsAt !== undefined ? { resetsAt } : {}),
+          resetText: shortReset(resetsAt, at, t),
+        };
+      }),
+    })),
+  };
+}

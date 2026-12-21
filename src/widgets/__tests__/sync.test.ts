@@ -1,6 +1,15 @@
+import { Platform } from 'react-native';
+
 import type { Meter } from '@/core/types';
 import type { AccountView } from '@/data/summary';
-import { widgetProps, widgetTimeline } from '@/widgets/sync';
+import { syncWidget, widgetProps, widgetTimeline } from '@/widgets/sync';
+
+const mockUpdateWidget = jest.fn();
+const mockAndroidWidgetNativeModule = jest.fn();
+
+jest.mock('../../../modules/usage-android-widget', () => ({
+  androidWidgetNativeModule: () => mockAndroidWidgetNativeModule(),
+}));
 
 const NOW = Date.parse('2026-10-06T12:00:00Z');
 const H = 3_600_000;
@@ -46,6 +55,12 @@ describe('widget data', () => {
     ]);
   });
 
+  it('leaves paused accounts out of the widget', () => {
+    const paused = { ...view('paused', [pct('weekly', 90)]), paused: true };
+    const p = widgetProps([paused, view('active', [pct('weekly', 10)])], NOW);
+    expect(p.accounts.map((a) => a.name)).toEqual(['active']);
+  });
+
   it('adds a timeline entry at each reset where the window reads as fresh', () => {
     const entries = widgetTimeline(
       [view('busy', [pct('session', 90, 2), pct('weekly', 30, 50)])],
@@ -55,5 +70,70 @@ describe('widget data', () => {
     const afterFirst = entries[1].props.accounts[0].meters;
     expect(afterFirst.find((m) => m.short === '5h')?.used).toBe(0);
     expect(afterFirst.find((m) => m.short === 'Week')?.used).toBe(0.3);
+  });
+});
+
+describe('syncWidget on Android', () => {
+  const originalOS = Platform.OS;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockUpdateWidget.mockReset();
+    mockAndroidWidgetNativeModule.mockReset();
+    Object.defineProperty(Platform, 'OS', { value: 'android', configurable: true });
+  });
+
+  afterEach(() => {
+    Object.defineProperty(Platform, 'OS', { value: originalOS, configurable: true });
+  });
+
+  it('pushes a valid JSON payload to the Android widget module', async () => {
+    mockUpdateWidget.mockResolvedValue(true);
+    mockAndroidWidgetNativeModule.mockReturnValue({
+      updateWidget: mockUpdateWidget,
+      clearWidget: jest.fn(),
+    });
+
+    await syncWidget([view('busy', [pct('session', 90, 2), pct('weekly', 30)])], new Date(NOW));
+
+    expect(mockUpdateWidget).toHaveBeenCalledTimes(1);
+    const serialized = mockUpdateWidget.mock.calls[0][0] as string;
+    expect(typeof serialized).toBe('string');
+    expect(JSON.parse(serialized)).toMatchObject({
+      version: 1,
+      updatedAt: NOW,
+      refreshLabel: 'Refresh',
+      emptyText: 'Open AI Usage to add an account.',
+      resetsLabel: 'Resets',
+      accounts: [
+        {
+          name: 'busy',
+          meters: [
+            { short: '5h', used: 0.9, pctText: '90%', level: 'bad' },
+            { short: 'Week', used: 0.3, pctText: '30%', level: 'good' },
+          ],
+        },
+      ],
+    });
+  });
+
+  it('safely no-ops when the Android widget module is unavailable', async () => {
+    mockAndroidWidgetNativeModule.mockReturnValue(null);
+    await expect(
+      syncWidget([view('active', [pct('weekly', 10)])], new Date(NOW)),
+    ).resolves.toBeUndefined();
+    expect(mockUpdateWidget).not.toHaveBeenCalled();
+  });
+
+  it('never throws when the Android module fails to update', async () => {
+    mockAndroidWidgetNativeModule.mockReturnValue({
+      updateWidget: jest.fn(async () => {
+        throw new Error('native failure');
+      }),
+      clearWidget: jest.fn(),
+    });
+    await expect(
+      syncWidget([view('active', [pct('weekly', 10)])], new Date(NOW)),
+    ).resolves.toBeUndefined();
   });
 });

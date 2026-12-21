@@ -24,13 +24,16 @@ function ThemedRoot() {
       <Stack screenOptions={{ headerBackButtonDisplayMode: 'minimal' }}>
         <Stack.Screen name="(tabs)" options={{ headerShown: false, title: t('Usage') }} />
         <Stack.Screen name="account/[id]" options={{ title: t('Details') }} />
+        <Stack.Screen name="reconnect/[id]" options={{ title: t('Update connection') }} />
         <Stack.Screen name="add/index" options={{ title: t('Add account') }} />
         <Stack.Screen name="add/[providerId]" options={{ title: t('Add account') }} />
         <Stack.Screen name="add/relay" options={{ title: t('API relay') }} />
+        <Stack.Screen name="add/custom-spec" options={{ title: t('Custom API') }} />
         <Stack.Screen name="settings/appearance" options={{ title: t('Language & appearance') }} />
         <Stack.Screen name="settings/accounts" options={{ title: t('Accounts') }} />
         <Stack.Screen name="settings/alerts" options={{ title: t('Alerts') }} />
         <Stack.Screen name="settings/data" options={{ title: t('Data') }} />
+        <Stack.Screen name="settings/backup" options={{ title: t('Backup & restore') }} />
       </Stack>
     </ThemeProvider>
   );
