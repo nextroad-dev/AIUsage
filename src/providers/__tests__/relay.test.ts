@@ -1,4 +1,6 @@
 import { AuthExpiredError } from '@/core/errors';
+import { migrate } from '@/db/migrations';
+import { createRepos, type Repos } from '@/db/repos';
 import { relayMeters, relayPlugin } from '@/providers/relay';
 import {
   htmlTitle,
@@ -8,7 +10,15 @@ import {
   normalizeBaseUrl,
   refreshBilling,
 } from '@/providers/relay/inspect';
+import {
+  clearRelayMetas,
+  deleteRelayMeta,
+  getRelayMeta,
+  getRelayMetas,
+  setRelayMeta,
+} from '@/providers/relay/meta';
 import { ctxWith, fakeFetch, type FakeRoute } from '@/test-utils/fetch';
+import { memoryDriver } from '@/test-utils/sqlite';
 
 const BASE = 'https://api.example.com';
 const at = (routes: Record<string, FakeRoute>) =>
@@ -288,5 +298,274 @@ describe('relay refresh', () => {
         ctxWith(f.fetch),
       ),
     ).rejects.toBeInstanceOf(AuthExpiredError);
+  });
+
+  it('reports probe latency and the cached version for a saved adapter refresh', async () => {
+    const inspected = await inspect(at(newApiSite));
+    expect(typeof inspected.latencyMs).toBe('number');
+    expect(inspected.latencyMs).toBeGreaterThanOrEqual(0);
+
+    const f = at(newApiSite);
+    const refreshed = await refreshBilling({
+      baseUrl: BASE,
+      apiKey: 'sk-test',
+      adapter: 'new-api',
+      fetch: f.fetch,
+      timeoutMs: 1000,
+    });
+    expect(typeof refreshed.latencyMs).toBe('number');
+    expect(refreshed.version).toBe('v0.9.7');
+  });
+});
+
+describe('LiteLLM', () => {
+  it('detects LiteLLM from /key/info and reads budget, spend and reset time', async () => {
+    const r = await inspect(
+      at({
+        '/key/info': {
+          json: {
+            key: 'hashed',
+            info: {
+              key_name: 'key-1',
+              key_alias: 'team',
+              spend: 12.5,
+              max_budget: 100,
+              budget_reset_at: '2026-11-01T00:00:00Z',
+            },
+          },
+        },
+      }),
+    );
+    expect(r.provider).toMatchObject({ type: 'litellm', name: 'LiteLLM (team)' });
+    expect(r.adapter).toBe('litellm');
+    expect(r.key.valid).toBe(true);
+    expect(r.provider.confidence).toBeCloseTo(0.8);
+    expect(r.billing).toEqual({
+      supported: true,
+      currency: 'USD',
+      total: 100,
+      used: 12.5,
+      remaining: 87.5,
+      resetsAt: '2026-11-01T00:00:00.000Z',
+    });
+  });
+
+  it('treats a null budget as unlimited spend and carries the reset onto the meter', async () => {
+    const r = await inspect(
+      at({
+        '/key/info': {
+          json: {
+            info: {
+              key_name: 'key-2',
+              spend: 3.2,
+              max_budget: null,
+              budget_reset_at: '2026-11-01T00:00:00Z',
+            },
+          },
+        },
+      }),
+    );
+    expect(r.provider).toMatchObject({ type: 'litellm', name: 'api.example.com' });
+    expect(r.billing).toEqual({
+      supported: true,
+      currency: 'USD',
+      unlimited: true,
+      used: 3.2,
+      resetsAt: '2026-11-01T00:00:00.000Z',
+    });
+    expect(relayMeters(r.billing)[0]).toMatchObject({
+      label: 'Key usage',
+      resetsAt: '2026-11-01T00:00:00.000Z',
+      kind: { type: 'amount', used: 3.2, unit: 'USD' },
+    });
+  });
+
+  it('prefers the page title over the key alias site name', async () => {
+    const r = await inspect(
+      at({
+        '/': { text: '<html><head><title>My LiteLLM</title></head></html>' },
+        '/key/info': { json: { info: { key_alias: 'team', spend: 1 } } },
+      }),
+    );
+    expect(r.provider.type).toBe('litellm');
+    expect(r.provider.name).toBe('My LiteLLM');
+  });
+});
+
+describe('New API forks', () => {
+  it('detects Veloera from its status name and keeps New API billing', async () => {
+    const r = await inspect(
+      at({
+        '/api/status': {
+          json: {
+            success: true,
+            data: { system_name: 'Veloera', version: 'v0.3.1', quota_per_unit: 500_000 },
+          },
+        },
+        '/api/usage/token/': newApiSite['/api/usage/token/'],
+      }),
+    );
+    expect(r.provider).toMatchObject({
+      type: 'veloera',
+      name: 'Veloera',
+      version: 'v0.3.1',
+    });
+    expect(r.adapter).toBe('veloera');
+    expect(r.billing).toMatchObject({
+      supported: true,
+      currency: 'USD',
+      total: 20,
+      used: 3.42,
+      remaining: 16.58,
+    });
+  });
+
+  it('detects Done Hub from its status name or version', async () => {
+    const r = await inspect(
+      at({
+        '/api/status': {
+          json: {
+            success: true,
+            data: { system_name: 'Done Hub', version: '1.0.0-done-hub', quota_per_unit: 500_000 },
+          },
+        },
+      }),
+    );
+    expect(r.provider).toMatchObject({ type: 'done-hub', name: 'Done Hub' });
+    expect(r.adapter).toBe('done-hub');
+  });
+});
+
+describe('New API system access token', () => {
+  it('reads account-wide balance from /api/user/self with the user id headers', async () => {
+    const f = at({
+      ...newApiSite,
+      '/api/user/self': {
+        json: { success: true, data: { quota: 4_000_000, used_quota: 1_500_000 } },
+      },
+    });
+    const r = await inspectProvider({
+      baseUrl: BASE,
+      apiKey: 'system-token',
+      userId: '42',
+      fetch: f.fetch,
+      timeoutMs: 1000,
+    });
+    expect(r.provider.type).toBe('new-api');
+    expect(r.billing).toEqual({
+      supported: true,
+      currency: 'USD',
+      remaining: 8,
+      used: 3,
+      total: 11,
+    });
+    expect(r.key.valid).toBe(true);
+    const selfCall = f.calls.find((c) => c.url === `${BASE}/api/user/self`);
+    expect(selfCall?.headers).toMatchObject({
+      Authorization: 'Bearer system-token',
+      'New-Api-User': '42',
+      'One-Api-User': '42',
+      'Veloera-User': '42',
+      'Rix-Api-User': '42',
+    });
+    const statusCall = f.calls.find((c) => c.url === `${BASE}/api/status`);
+    expect(statusCall?.headers['New-Api-User']).toBeUndefined();
+    expect(f.calls.filter((c) => c.url === `${BASE}/api/user/self`)).toHaveLength(1);
+  });
+
+  it('reports only remaining when /api/user/self omits used_quota', async () => {
+    const r = await inspectProvider({
+      baseUrl: BASE,
+      apiKey: 'system-token',
+      userId: '7',
+      fetch: at({
+        '/api/status': newApiSite['/api/status'],
+        '/api/user/self': { json: { data: { quota: 2_500_000 } } },
+      }).fetch,
+      timeoutMs: 1000,
+    });
+    expect(r.billing).toEqual({ supported: true, currency: 'USD', remaining: 5 });
+  });
+
+  it('uses the saved adapter with a user id during refresh', async () => {
+    const f = at({
+      '/api/status': newApiSite['/api/status'],
+      '/api/user/self': { json: { data: { quota: 1_000_000, used_quota: 500_000 } } },
+    });
+    const r = await refreshBilling({
+      baseUrl: BASE,
+      apiKey: 'system-token',
+      userId: '42',
+      adapter: 'new-api',
+      fetch: f.fetch,
+      timeoutMs: 1000,
+    });
+    expect(r).toMatchObject({
+      adapter: 'new-api',
+      billing: { supported: true, remaining: 2, used: 1, total: 3 },
+      keyRejected: false,
+    });
+    expect(f.calls.find((c) => c.url === `${BASE}/api/user/self`)?.headers['New-Api-User']).toBe(
+      '42',
+    );
+  });
+
+  it('lets the relay plugin use the saved credential user id', async () => {
+    const f = at({
+      '/api/status': newApiSite['/api/status'],
+      '/api/user/self': { json: { data: { quota: 1_500_000, used_quota: 500_000 } } },
+    });
+    const snap = await relayPlugin().fetchUsage(
+      'a',
+      { type: 'apiKey', key: 'system-token', baseUrl: BASE, adapter: 'new-api', userId: '42' },
+      ctxWith(f.fetch),
+    );
+    expect(snap.meters[0].kind).toEqual({ type: 'amount', used: 1, limit: 4, unit: 'USD' });
+  });
+});
+
+describe('relay meta', () => {
+  async function setup(): Promise<Repos> {
+    const db = memoryDriver();
+    await migrate(db);
+    return createRepos(db);
+  }
+
+  it('saves, reads, deletes and clears non-secret diagnostics per account', async () => {
+    const repos = await setup();
+    expect(await getRelayMetas(repos)).toEqual({});
+    expect(await getRelayMeta(repos, 'a')).toBeUndefined();
+
+    await setRelayMeta(repos, 'a', {
+      type: 'litellm',
+      version: '1.2.3',
+      latencyMs: 120,
+      checkedAt: 1000,
+    });
+    await setRelayMeta(repos, 'b', { type: 'new-api', checkedAt: 2000 });
+    expect(await getRelayMeta(repos, 'a')).toEqual({
+      type: 'litellm',
+      version: '1.2.3',
+      latencyMs: 120,
+      checkedAt: 1000,
+    });
+    expect(await getRelayMeta(repos, 'b')).toEqual({ type: 'new-api', checkedAt: 2000 });
+
+    await deleteRelayMeta(repos, 'a');
+    expect(await getRelayMeta(repos, 'a')).toBeUndefined();
+    expect(await getRelayMeta(repos, 'b')).toEqual({ type: 'new-api', checkedAt: 2000 });
+
+    await clearRelayMetas(repos);
+    expect(await getRelayMetas(repos)).toEqual({});
+  });
+
+  it('ignores malformed entries in the stored map', async () => {
+    const repos = await setup();
+    await repos.settings.setJson('relay-meta', {
+      bad: {},
+      wrong: { checkedAt: 'soon' },
+      ok: { checkedAt: 50, type: 'veloera', latencyMs: 'slow' },
+    });
+    expect(await getRelayMetas(repos)).toEqual({ ok: { checkedAt: 50, type: 'veloera' } });
   });
 });

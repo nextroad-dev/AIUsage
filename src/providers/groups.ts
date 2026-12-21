@@ -31,10 +31,13 @@ export const PROVIDER_GROUPS: { key: string; title: string; ids: string[] }[] = 
       'openrouter',
       'deepseek',
       'kimi-balance',
+      'siliconflow',
+      '302-ai',
       'runway',
     ],
   },
   { key: 'relays', title: 'Relays', ids: ['relay'] },
+  { key: 'custom', title: 'Custom', ids: ['custom-spec'] },
 ];
 
 export function groupProviders(

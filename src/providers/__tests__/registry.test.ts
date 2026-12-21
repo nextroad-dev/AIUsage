@@ -23,12 +23,15 @@ const active = [
   'relay',
   'cline',
   'opencode-go',
+  'siliconflow',
+  '302-ai',
+  'custom-spec',
 ];
 
 describe('OAuth/API-key-only provider registry', () => {
-  it('keeps 30 unique identities, including unsupported historical metadata', () => {
-    expect(providers).toHaveLength(30);
-    expect(new Set(providers.map((p) => p.id)).size).toBe(30);
+  it('keeps 33 unique identities, including unsupported historical metadata', () => {
+    expect(providers).toHaveLength(33);
+    expect(new Set(providers.map((p) => p.id)).size).toBe(33);
     for (const id of ['command-goat', 'deepseek', 'opencode', 'opencode-go', 'claude', 'cursor'])
       expect(providerById(id)).toBeDefined();
   });
@@ -71,6 +74,13 @@ describe('OAuth/API-key-only provider registry', () => {
     );
     expect(supportsCredential('deepseek', 'apiKey', { type: 'apiKey', key: ' ' })).toBe(false);
     expect(supportsCredential('deepseek', 'apiKey')).toBe(false);
+  });
+
+  it('exposes regions and the custom-spec connect flow for the new providers', () => {
+    expect(providerById('siliconflow')?.regions?.map((r) => r.key)).toEqual(['cn', 'intl']);
+    expect(providerById('302-ai')?.regions?.map((r) => r.key)).toEqual(['intl', 'cn']);
+    expect(providerById('custom-spec')?.connect).toBe('customSpec');
+    expect(providerById('custom-spec')?.plugin?.id).toBe('custom-spec');
   });
 
   it('sends the ChatGPT browser flow through OAuth tokens and keeps device-code accounts working', () => {

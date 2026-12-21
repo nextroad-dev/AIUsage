@@ -7,10 +7,13 @@ const connectable = providers.filter(isConnectableProvider);
 describe('add-account groups', () => {
   it('places every connectable provider in a named group, in order', () => {
     const groups = groupProviders(connectable);
-    expect(groups.map((g) => g.key)).toEqual(['subscriptions', 'platforms', 'relays']);
+    expect(groups.map((g) => g.key)).toEqual(['subscriptions', 'platforms', 'relays', 'custom']);
     expect(groups.flatMap((g) => g.providers)).toHaveLength(connectable.length);
     expect(groups[0].providers[0].id).toBe('codex');
-    expect(groups[1].providers.map((p) => p.id)).toContain('deepseek');
+    expect(groups[1].providers.map((p) => p.id)).toEqual(
+      expect.arrayContaining(['deepseek', 'siliconflow', '302-ai']),
+    );
+    expect(groups[3].providers.map((p) => p.id)).toEqual(['custom-spec']);
   });
 
   it('keeps only the groups with matches when searching, and never hides an unknown provider', () => {

@@ -12,23 +12,31 @@ export function relayMeters(billing: BillingInfo): Meter[] {
   if (!billing.supported) return [];
   const unit = billing.currency ?? 'USD';
   const base = { id: 'credits', scope: { type: 'overall' as const } };
+  const withReset = (m: Meter): Meter =>
+    billing.resetsAt ? { ...m, resetsAt: billing.resetsAt } : m;
   if (!billing.unlimited && billing.total !== undefined && billing.total > 0) {
     const used = billing.used ?? Math.max(0, billing.total - (billing.remaining ?? billing.total));
     return [
-      { ...base, label: 'Key quota', kind: { type: 'amount', used, limit: billing.total, unit } },
+      withReset({
+        ...base,
+        label: 'Key quota',
+        kind: { type: 'amount', used, limit: billing.total, unit },
+      }),
     ];
   }
   if (billing.remaining !== undefined) {
     return [
-      {
+      withReset({
         ...base,
         label: 'Credits balance',
         kind: { type: 'balance', value: billing.remaining, unit },
-      },
+      }),
     ];
   }
   if (billing.used !== undefined) {
-    return [{ ...base, label: 'Key usage', kind: { type: 'amount', used: billing.used, unit } }];
+    return [
+      withReset({ ...base, label: 'Key usage', kind: { type: 'amount', used: billing.used, unit } }),
+    ];
   }
   return [];
 }
@@ -58,13 +66,20 @@ export function relayPlugin(): ProviderPlugin {
       if (cred.type !== 'apiKey' || !cred.key.trim() || !cred.baseUrl) {
         throw new AuthExpiredError('relay credential without a base URL');
       }
+      const startedAt = Date.now();
       const r = await refreshBilling({
         baseUrl: cred.baseUrl,
         apiKey: cred.key,
+        userId: cred.userId,
         adapter: cred.adapter,
         fetch: ctx.fetch,
       });
       if (r.keyRejected) throw new AuthExpiredError('relay rejected the key');
+      ctx.onRelayMeta?.({
+        type: r.adapter,
+        ...(r.version ? { version: r.version } : {}),
+        latencyMs: r.latencyMs ?? Math.max(0, Date.now() - startedAt),
+      });
       return relaySnapshot(accountId, r.billing, r.adapter, ctx.now());
     },
   };

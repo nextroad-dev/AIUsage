@@ -11,14 +11,27 @@
  *
  * Endpoint shapes follow the relay projects' public handlers:
  * - New API: GET /api/status (system_name, version, quota_per_unit) and GET /api/usage/token/
- *   (`object: "token_usage"`, quota in units of quota_per_unit)
+ *   (`object: "token_usage"`, quota in units of quota_per_unit); with a user id,
+ *   GET /api/user/self (`quota`, `used_quota`) reads the whole account balance
  * - Sub2API: GET /api/v1/settings/public (site_name) and GET /v1/usage (remaining / quota / usage)
  * - One API and forks: OpenAI-style GET /v1/dashboard/billing/subscription (hard_limit_usd) and
  *   /v1/dashboard/billing/usage (total_usage in cents), also without the /v1 prefix
+ * - LiteLLM: GET /key/info (`info.spend`, `info.max_budget`, `info.budget_reset_at`)
+ * - Veloera / Done Hub: New API-compatible /api/status with a fork-specific system name/version
  * - any OpenAI-compatible endpoint: GET /v1/models
  */
 
-export type RelayType = 'new-api' | 'sub2api' | 'one-api' | 'openai-compatible' | 'unknown';
+import { toIso } from '@/core/time';
+
+export type RelayType =
+  | 'new-api'
+  | 'sub2api'
+  | 'one-api'
+  | 'litellm'
+  | 'veloera'
+  | 'done-hub'
+  | 'openai-compatible'
+  | 'unknown';
 
 export interface BillingInfo {
   supported: boolean;
@@ -27,6 +40,7 @@ export interface BillingInfo {
   used?: number;
   remaining?: number;
   unlimited?: boolean;
+  resetsAt?: string;
 }
 
 export interface RelayInspection {
@@ -43,6 +57,8 @@ export interface RelayInspection {
   capabilities: { models: boolean; balance: boolean };
   /** the adapter to use on later refreshes */
   adapter: RelayType;
+  /** time spent probing the relay during this inspection, in milliseconds */
+  latencyMs?: number;
 }
 
 export interface ProbeResponse {
@@ -105,6 +121,7 @@ export interface DetectContext {
   fetch: typeof fetch;
   cache: Map<string, Promise<ProbeResponse>>;
   timeoutMs: number;
+  userId?: string;
 }
 
 export function createContext(
@@ -112,13 +129,37 @@ export function createContext(
   apiKey: string,
   doFetch: typeof fetch,
   timeoutMs = PROBE_TIMEOUT_MS,
+  userId?: string,
 ): DetectContext {
-  return { baseUrl, apiKey, fetch: doFetch, cache: new Map(), timeoutMs };
+  return {
+    baseUrl,
+    apiKey,
+    fetch: doFetch,
+    cache: new Map(),
+    timeoutMs,
+    userId: userId?.trim() || undefined,
+  };
 }
 
 /** GET a path once per inspection; later callers share the same response. Never throws. */
-export function probe(ctx: DetectContext, path: string, auth: boolean): Promise<ProbeResponse> {
-  const key = `${auth ? 'k' : 'p'}:${path}`;
+export function probe(
+  ctx: DetectContext,
+  path: string,
+  auth: boolean,
+  extraHeaders?: Record<string, string>,
+): Promise<ProbeResponse> {
+  const userId = ctx.userId?.trim();
+  const headers: Record<string, string> = {};
+  if (userId && path === '/api/user/self') {
+    headers['New-Api-User'] = userId;
+    headers['One-Api-User'] = userId;
+    headers['Veloera-User'] = userId;
+    headers['Rix-Api-User'] = userId;
+  }
+  if (extraHeaders) Object.assign(headers, extraHeaders);
+  const headerEntries = Object.entries(headers).sort(([a], [b]) => a.localeCompare(b));
+  const headerKey = headerEntries.length ? `:${JSON.stringify(headerEntries)}` : '';
+  const key = `${auth ? 'k' : 'p'}:${path}${headerKey}`;
   const hit = ctx.cache.get(key);
   if (hit) return hit;
   const run = (async (): Promise<ProbeResponse> => {
@@ -130,6 +171,7 @@ export function probe(ctx: DetectContext, path: string, auth: boolean): Promise<
         headers: {
           Accept: path === '/' ? 'text/html,application/json' : 'application/json',
           ...(auth ? { Authorization: `Bearer ${ctx.apiKey}` } : {}),
+          ...headers,
         },
         signal: ctrl.signal,
       });
@@ -189,6 +231,18 @@ export function htmlTitle(html: string | undefined): string | undefined {
 
 const round = (n: number) => Math.round(n * 1e6) / 1e6;
 
+const validIso = (v: unknown): string | undefined => toIso(v);
+
+/** True when any top-level field name or string value of a status payload matches. */
+function statusHas(s: Obj | undefined, re: RegExp): boolean {
+  if (!s) return false;
+  for (const [k, v] of Object.entries(s)) {
+    if (re.test(k)) return true;
+    if (typeof v === 'string' && re.test(v)) return true;
+  }
+  return false;
+}
+
 // ---------------------------------------------------------------- adapters
 
 export interface RelayAdapter {
@@ -215,10 +269,12 @@ const newApi: RelayAdapter = {
     return score;
   },
   async billing(ctx) {
-    const [status, token] = await Promise.all([
+    const [status, token, self] = await Promise.all([
       probe(ctx, '/api/status', false),
       probe(ctx, '/api/usage/token/', true),
+      systemAccessBilling(ctx),
     ]);
+    if (self?.supported) return self;
     const d = dataOf(token);
     if (!d || d.object !== 'token_usage') return oneApi.billing(ctx);
     const s = dataOf(status);
@@ -267,6 +323,30 @@ export function newApiDisplay(s: Obj | undefined): { currency: string; factor: n
       : { currency: 'USD', factor: usd };
   }
   return { currency: 'USD', factor: usd };
+}
+
+/**
+ * Account-wide balance from New API & forks: `/api/user/self` returns raw quota units that convert
+ * the same way as key quota. Requires both a bearer token and the user id headers.
+ */
+async function systemAccessBilling(ctx: DetectContext): Promise<BillingInfo | undefined> {
+  if (!ctx.userId?.trim()) return undefined;
+  const [status, self] = await Promise.all([
+    probe(ctx, '/api/status', false),
+    probe(ctx, '/api/user/self', true),
+  ]);
+  const d = dataOf(self);
+  if (!d) return undefined;
+  const quota = num(d.quota);
+  const usedRaw = num(d.used_quota);
+  if (quota === undefined && usedRaw === undefined) return undefined;
+  const display = newApiDisplay(dataOf(status));
+  const conv = (q: number | undefined) => (q === undefined ? undefined : round(q * display.factor));
+  const out: BillingInfo = { supported: true, currency: display.currency };
+  if (quota !== undefined) out.remaining = conv(quota);
+  if (usedRaw !== undefined) out.used = conv(usedRaw);
+  if (quota !== undefined && usedRaw !== undefined) out.total = conv(quota + usedRaw);
+  return out;
 }
 
 const sub2api: RelayAdapter = {
@@ -333,10 +413,88 @@ const oneApi: RelayAdapter = {
   type: 'one-api',
   async detect(ctx) {
     const sub = dataOf(await probe(ctx, '/v1/dashboard/billing/subscription', true));
-    return sub && num(sub.hard_limit_usd) !== undefined ? 40 : 0;
+    let score = sub && num(sub.hard_limit_usd) !== undefined ? 40 : 0;
+    if (ctx.userId?.trim()) {
+      const self = dataOf(await probe(ctx, '/api/user/self', true));
+      if (self && (num(self.quota) !== undefined || num(self.used_quota) !== undefined)) {
+        score = Math.max(score, 20);
+      }
+    }
+    return score;
   },
-  billing: dashboardBilling,
+  async billing(ctx) {
+    const self = await systemAccessBilling(ctx);
+    if (self?.supported) return self;
+    return dashboardBilling(ctx);
+  },
 };
+
+const litellm: RelayAdapter = {
+  type: 'litellm',
+  async detect(ctx) {
+    const r = await probe(ctx, '/key/info', true);
+    if (!ok(r) || !isObj(r.json) || !isObj(r.json.info)) return 0;
+    const info = r.json.info;
+    return num(info.spend) !== undefined ||
+      info.max_budget !== undefined ||
+      str(info.key_alias) !== undefined ||
+      str(info.key_name) !== undefined
+      ? 80
+      : 0;
+  },
+  async billing(ctx) {
+    const r = await probe(ctx, '/key/info', true);
+    if (!ok(r) || !isObj(r.json) || !isObj(r.json.info)) return unsupported;
+    const info = r.json.info;
+    const used = num(info.spend);
+    const maxBudget = num(info.max_budget);
+    const resetsAt = validIso(info.budget_reset_at);
+    if (maxBudget !== undefined && maxBudget > 0) {
+      const spent = used ?? 0;
+      return {
+        supported: true,
+        currency: 'USD',
+        total: maxBudget,
+        used: spent,
+        remaining: round(Math.max(0, maxBudget - spent)),
+        ...(resetsAt ? { resetsAt } : {}),
+      };
+    }
+    if (used !== undefined) {
+      return {
+        supported: true,
+        currency: 'USD',
+        unlimited: true,
+        used,
+        ...(resetsAt ? { resetsAt } : {}),
+      };
+    }
+    return unsupported;
+  },
+};
+
+/** New API forks identified by their own system name/version in /api/status. */
+function forkAdapter(type: 'veloera' | 'done-hub', pattern: RegExp): RelayAdapter {
+  return {
+    type,
+    async detect(ctx) {
+      const [status, token] = await Promise.all([
+        probe(ctx, '/api/status', false),
+        probe(ctx, '/api/usage/token/', true),
+      ]);
+      const s = dataOf(status);
+      if (!statusHas(s, pattern)) return 0;
+      let score = 80;
+      if (s && num(s.quota_per_unit) !== undefined) score += 10;
+      if (dataOf(token)?.object === 'token_usage') score += 20;
+      return score;
+    },
+    billing: newApi.billing,
+  };
+}
+
+const veloera = forkAdapter('veloera', /veloera/i);
+const doneHub = forkAdapter('done-hub', /done[-_ ]?hub/i);
 
 const openaiCompatible: RelayAdapter = {
   type: 'openai-compatible',
@@ -348,7 +506,15 @@ const openaiCompatible: RelayAdapter = {
   billing: dashboardBilling,
 };
 
-export const ADAPTERS: RelayAdapter[] = [sub2api, newApi, oneApi, openaiCompatible];
+export const ADAPTERS: RelayAdapter[] = [
+  sub2api,
+  newApi,
+  veloera,
+  doneHub,
+  litellm,
+  oneApi,
+  openaiCompatible,
+];
 
 export const adapterFor = (type: string): RelayAdapter | undefined =>
   ADAPTERS.find((a) => a.type === type);
@@ -356,15 +522,20 @@ export const adapterFor = (type: string): RelayAdapter | undefined =>
 // ---------------------------------------------------------------- metadata & key
 
 async function siteName(ctx: DetectContext): Promise<string> {
-  const [settings, status, home] = await Promise.all([
+  const [settings, status, home, keyInfo] = await Promise.all([
     probe(ctx, '/api/v1/settings/public', false),
     probe(ctx, '/api/status', false),
     probe(ctx, '/', false),
+    probe(ctx, '/key/info', true),
   ]);
+  const keyPayload = dataOf(keyInfo);
+  const info = keyPayload && isObj(keyPayload.info) ? keyPayload.info : undefined;
+  const alias = str(info?.key_alias);
   return (
     str(dataOf(settings)?.site_name) ??
     str(dataOf(status)?.system_name) ??
     htmlTitle(home.text) ??
+    (alias ? `LiteLLM (${alias})` : undefined) ??
     new URL(ctx.baseUrl).host
   );
 }
@@ -384,6 +555,8 @@ async function keyValidity(ctx: DetectContext): Promise<boolean | null> {
     '/api/usage/token/',
     '/v1/usage',
     '/v1/dashboard/billing/subscription',
+    '/key/info',
+    ...(ctx.userId?.trim() ? ['/api/user/self'] : []),
   ];
   const results = await Promise.all(paths.map((p) => probe(ctx, p, true)));
   if (results.some(ok)) return true;
@@ -391,11 +564,23 @@ async function keyValidity(ctx: DetectContext): Promise<boolean | null> {
   return answered.length > 0 ? false : null;
 }
 
+/** Version captured by probes an adapter already ran during a saved-adapter refresh. */
+async function cachedVersion(ctx: DetectContext): Promise<string | undefined> {
+  for (const path of ['/api/status', '/api/v1/settings/public']) {
+    const hit = ctx.cache.get(`p:${path}`);
+    if (!hit) continue;
+    const v = str(dataOf(await hit)?.version);
+    if (v) return v;
+  }
+  return undefined;
+}
+
 // ---------------------------------------------------------------- inspect
 
 export interface InspectInput {
   baseUrl: string;
   apiKey: string;
+  userId?: string;
   fetch: typeof fetch;
   timeoutMs?: number;
 }
@@ -406,7 +591,14 @@ export interface InspectInput {
  */
 export async function inspectProvider(input: InspectInput): Promise<RelayInspection> {
   const baseUrl = normalizeBaseUrl(input.baseUrl);
-  const ctx = createContext(baseUrl, input.apiKey.trim(), input.fetch, input.timeoutMs);
+  const ctx = createContext(
+    baseUrl,
+    input.apiKey.trim(),
+    input.fetch,
+    input.timeoutMs,
+    input.userId,
+  );
+  const startedAt = Date.now();
 
   // stage 1 + 2: public fingerprints and key capabilities, all at once
   await Promise.all([
@@ -417,6 +609,8 @@ export async function inspectProvider(input: InspectInput): Promise<RelayInspect
     probe(ctx, '/v1/usage', true),
     probe(ctx, '/v1/dashboard/billing/subscription', true),
     probe(ctx, '/v1/models', true),
+    probe(ctx, '/key/info', true),
+    ...(ctx.userId ? [probe(ctx, '/api/user/self', true)] : []),
   ]);
 
   const scored = await Promise.all(ADAPTERS.map(async (a) => ({ a, score: await a.detect(ctx) })));
@@ -448,6 +642,7 @@ export async function inspectProvider(input: InspectInput): Promise<RelayInspect
       balance: billing.supported,
     },
     adapter: type,
+    latencyMs: Date.now() - startedAt,
   };
 }
 
@@ -459,22 +654,44 @@ export async function refreshBilling(input: InspectInput & { adapter?: string })
   billing: BillingInfo;
   adapter: RelayType;
   keyRejected: boolean;
+  version?: string;
+  latencyMs?: number;
 }> {
   const baseUrl = normalizeBaseUrl(input.baseUrl);
+  const userId = input.userId?.trim() || undefined;
   const saved = input.adapter ? adapterFor(input.adapter) : undefined;
   if (saved) {
-    const ctx = createContext(baseUrl, input.apiKey.trim(), input.fetch, input.timeoutMs);
+    const startedAt = Date.now();
+    const ctx = createContext(baseUrl, input.apiKey.trim(), input.fetch, input.timeoutMs, userId);
     const billing = await saved.billing(ctx);
-    if (billing.supported) return { billing, adapter: saved.type, keyRejected: false };
+    if (billing.supported) {
+      const latencyMs = Date.now() - startedAt;
+      return {
+        billing,
+        adapter: saved.type,
+        keyRejected: false,
+        version: await cachedVersion(ctx),
+        latencyMs,
+      };
+    }
   }
   const full = await inspectProvider({ ...input, baseUrl });
-  return { billing: full.billing, adapter: full.adapter, keyRejected: full.key.valid === false };
+  return {
+    billing: full.billing,
+    adapter: full.adapter,
+    keyRejected: full.key.valid === false,
+    version: full.provider.version,
+    latencyMs: full.latencyMs,
+  };
 }
 
 export const RELAY_TYPE_NAMES: Record<RelayType, string> = {
   'new-api': 'New API',
   sub2api: 'Sub2API',
   'one-api': 'One API',
+  litellm: 'LiteLLM',
+  veloera: 'Veloera',
+  'done-hub': 'Done Hub',
   'openai-compatible': 'OpenAI Compatible',
   unknown: 'Unknown',
 };

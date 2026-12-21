@@ -4,6 +4,7 @@ import { antigravityPlugin } from '@/providers/antigravity';
 import { clinePlugin } from '@/providers/cline';
 import { codexPlugin, codexSpec } from '@/providers/codex';
 import { copilotPlugin } from '@/providers/copilot';
+import { customSpecPlugin } from '@/providers/custom-spec';
 import { anthropicPlatformPlugin, openaiPlatformPlugin } from '@/providers/platform-costs';
 import { relayPlugin } from '@/providers/relay';
 import { specs } from '@/providers/specs';
@@ -16,7 +17,8 @@ export type ConnectFlow =
   | 'codexBrowser'
   | 'githubDevice'
   | 'openrouterPkce'
-  | 'relay';
+  | 'relay'
+  | 'customSpec';
 export type ConnectionAuth = Exclude<AuthMethod, 'manual' | 'webviewSession'>;
 
 export interface ProviderMeta {
@@ -197,6 +199,41 @@ export const providers: ProviderMeta[] = [
     auth: ['apiKey'],
     spec: specs.opencodeGo,
     note: 'Needs an OpenCode Go subscription; shows Go quota only.',
+  },
+  {
+    id: 'siliconflow',
+    discoveryHint: 'API balance · API key',
+    aliases: ['SiliconFlow', '硅基流动'],
+    name: 'SiliconFlow',
+    automation: 'spec',
+    auth: ['apiKey'],
+    spec: specs.siliconflow,
+    regions: [
+      { key: 'cn', label: 'China' },
+      { key: 'intl', label: 'International' },
+    ],
+  },
+  {
+    id: '302-ai',
+    discoveryHint: 'API balance · API key',
+    aliases: ['302AI', '302 AI'],
+    name: '302.AI',
+    automation: 'spec',
+    auth: ['apiKey'],
+    spec: specs.ai302,
+    regions: REGIONS,
+    note: 'Enable balance-query permission on the API key in the 302.AI console.',
+  },
+  {
+    id: 'custom-spec',
+    discoveryHint: 'JSON spec + API key',
+    aliases: ['Custom API', 'JSON Spec', '自定义 API'],
+    name: 'Custom API',
+    automation: 'plugin',
+    auth: ['apiKey'],
+    plugin: customSpecPlugin(),
+    connect: 'customSpec',
+    note: 'Connect any HTTPS JSON usage endpoint using a declarative spec.',
   },
   {
     id: 'opencode',

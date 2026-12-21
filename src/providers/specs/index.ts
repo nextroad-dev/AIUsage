@@ -267,6 +267,56 @@ export const opencodeGo: HttpProviderSpec = {
   })),
 };
 
+export const siliconflow: HttpProviderSpec = {
+  id: 'siliconflow',
+  auth: { type: 'bearer' },
+  variants: {
+    cn: { host: 'api.siliconflow.cn', currency: 'CNY' },
+    intl: { host: 'api.siliconflow.com', currency: 'USD' },
+  },
+  defaultVariant: 'cn',
+  requests: [{ name: 'user', url: 'https://{host}/v1/user/info' }],
+  meters: [
+    {
+      id: 'total_balance',
+      label: 'Available balance',
+      kind: 'balance',
+      from: 'user',
+      value: { coalesce: ['data.totalBalance', 'data.balance'] },
+      unit: '{currency}',
+    },
+    {
+      id: 'charge_balance',
+      label: 'Recharged balance',
+      kind: 'balance',
+      from: 'user',
+      value: 'data.chargeBalance',
+      unit: '{currency}',
+    },
+  ],
+};
+
+export const ai302: HttpProviderSpec = {
+  id: '302-ai',
+  auth: { type: 'bearer' },
+  variants: {
+    intl: { host: 'api.302.ai' },
+    cn: { host: 'api.302ai.cn' },
+  },
+  defaultVariant: 'intl',
+  requests: [{ name: 'balance', url: 'https://{host}/dashboard/balance' }],
+  meters: [
+    {
+      id: 'balance',
+      label: 'Available balance',
+      kind: 'balance',
+      from: 'balance',
+      value: { coalesce: ['data.balance', 'balance'] },
+      unit: 'USD',
+    },
+  ],
+};
+
 export const specs = {
   openrouter,
   poe,
@@ -278,4 +328,6 @@ export const specs = {
   deepseek,
   commandGoat,
   opencodeGo,
+  siliconflow,
+  ai302,
 };

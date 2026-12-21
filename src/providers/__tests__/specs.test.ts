@@ -179,3 +179,56 @@ describe('z.ai', () => {
     expect(s.meters[0].resetsAt).toBe('2026-09-21T14:13:20.000Z');
   });
 });
+
+describe('siliconflow', () => {
+  it('reads both string balances on the CN host by default', async () => {
+    const s = await run(specs.siliconflow, {
+      'https://api.siliconflow.cn/v1/user/info': {
+        json: {
+          code: 20000,
+          data: { totalBalance: '12.50', chargeBalance: '10.00', balance: '2.50' },
+        },
+      },
+    });
+    expect(s.meters.map((m) => m.id)).toEqual(['total_balance', 'charge_balance']);
+    expect(s.meters[0].kind).toEqual({ type: 'balance', value: 12.5, unit: 'CNY' });
+    expect(s.meters[1].kind).toEqual({ type: 'balance', value: 10, unit: 'CNY' });
+  });
+
+  it('uses the international host and USD for the intl region, falling back to data.balance', async () => {
+    const s = await run(
+      specs.siliconflow,
+      {
+        'https://api.siliconflow.com/v1/user/info': {
+          json: { data: { balance: '3.25', chargeBalance: '1' } },
+        },
+      },
+      'intl',
+    );
+    expect(s.meters[0].kind).toEqual({ type: 'balance', value: 3.25, unit: 'USD' });
+    expect(s.meters[1].kind).toEqual({ type: 'balance', value: 1, unit: 'USD' });
+  });
+});
+
+describe('302.AI', () => {
+  it('reads a string balance from data.balance on the international host by default', async () => {
+    const s = await run(specs.ai302, {
+      'https://api.302.ai/dashboard/balance': { json: { data: { balance: '42.5' } } },
+    });
+    expect(s.meters).toHaveLength(1);
+    expect(s.meters[0]).toMatchObject({
+      id: 'balance',
+      label: 'Available balance',
+      kind: { type: 'balance', value: 42.5, unit: 'USD' },
+    });
+  });
+
+  it('reads a top-level balance and uses the CN host for the cn region', async () => {
+    const s = await run(
+      specs.ai302,
+      { 'https://api.302ai.cn/dashboard/balance': { json: { balance: 7 } } },
+      'cn',
+    );
+    expect(s.meters[0].kind).toEqual({ type: 'balance', value: 7, unit: 'USD' });
+  });
+});
