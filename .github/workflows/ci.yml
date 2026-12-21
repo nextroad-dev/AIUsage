@@ -17,5 +17,19 @@ jobs:
       - run: npm run typecheck
       - run: npm run lint
       - run: npm test -- --ci
+      - name: Security audit
+        continue-on-error: true
+        run: |
+          set +e
+          npm audit --omit=dev --audit-level=high > "$RUNNER_TEMP/npm-audit.txt" 2>&1
+          status=$?
+          cat "$RUNNER_TEMP/npm-audit.txt"
+          if [ "$status" -ne 0 ] && grep -Eq 'Severity: (high|critical)|[0-9]+ (high|critical)' "$RUNNER_TEMP/npm-audit.txt"; then
+            {
+              echo "### Security audit"
+              echo ""
+              echo "npm audit reported high or critical vulnerabilities in production dependencies. This check is non-blocking while upstream Expo SDK advisories are tracked."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: probe tests
         run: npm test --prefix tools/probe
