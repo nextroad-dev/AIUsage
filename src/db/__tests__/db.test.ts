@@ -69,6 +69,46 @@ describe('migrations', () => {
     }
   });
 
+  it('has strictly increasing unique migration versions', () => {
+    const versions = MIGRATIONS.map((m) => m.version);
+    expect(new Set(versions).size).toBe(versions.length);
+    expect([...versions].sort((a, b) => a - b)).toEqual(versions);
+  });
+
+  it('adds renews_at when upgrading a v2 database created before that column existed', async () => {
+    const db = memoryDriver();
+    await migrate(
+      db,
+      MIGRATIONS.filter((m) => m.version <= 2),
+    );
+    expect(await currentVersion(db)).toBe(2);
+    const columns = async () =>
+      (await db.all<{ name: string }>('PRAGMA table_info(snapshots)')).map((c) => c.name);
+    expect(await columns()).not.toContain('renews_at');
+    expect(await migrate(db)).toBe(MIGRATIONS[MIGRATIONS.length - 1].version);
+    expect(await columns()).toContain('renews_at');
+  });
+
+  it('succeeds when upgrading a v2 database that already has renews_at', async () => {
+    const db = memoryDriver();
+    await migrate(
+      db,
+      MIGRATIONS.filter((m) => m.version <= 2),
+    );
+    await db.exec('ALTER TABLE snapshots ADD COLUMN renews_at INTEGER;');
+    expect(await migrate(db)).toBe(MIGRATIONS[MIGRATIONS.length - 1].version);
+    const columns = (await db.all<{ name: string }>('PRAGMA table_info(snapshots)')).map(
+      (c) => c.name,
+    );
+    expect(columns.filter((name) => name === 'renews_at')).toHaveLength(1);
+  });
+
+  it('rejects duplicate migration versions', async () => {
+    await expect(migrate(memoryDriver(), [MIGRATIONS[0], { ...MIGRATIONS[0] }])).rejects.toThrow(
+      /duplicate migration version/,
+    );
+  });
+
   it('is idempotent', async () => {
     const db = memoryDriver();
     await migrate(db);

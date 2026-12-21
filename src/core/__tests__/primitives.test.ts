@@ -68,11 +68,16 @@ describe('backoff', () => {
     expect(canRefresh({ lastAttemptAt: now - MIN_REFRESH_INTERVAL_MS, failures: 0, now })).toBe(
       true,
     );
-    // manual pull-to-refresh bypasses the minimum interval but not backoff
+    // manual refresh bypasses the interval and failure backoff, but not server Retry-After
     expect(canRefresh({ lastAttemptAt: now - 1000, failures: 0, now, force: true })).toBe(true);
-    expect(canRefresh({ lastAttemptAt: now - 1000, failures: 2, now, force: true })).toBe(false);
+    expect(canRefresh({ lastAttemptAt: now - 1000, failures: 2, now, force: true })).toBe(true);
+    expect(canRefresh({ lastAttemptAt: now - 1000, failures: 5, now, force: true })).toBe(true);
+    expect(canRefresh({ lastAttemptAt: now - 1000, failures: 2, now })).toBe(false);
     expect(
       canRefresh({ lastAttemptAt: now - 1000, failures: 0, now, force: true, retryAfterMs: 5000 }),
     ).toBe(false);
+    expect(
+      canRefresh({ lastAttemptAt: now - 5000, failures: 2, now, force: true, retryAfterMs: 5000 }),
+    ).toBe(true);
   });
 });

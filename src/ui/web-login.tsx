@@ -75,10 +75,10 @@ export function WebLoginPanel({
                 req.isTopFrame === false || isAllowedNavigation(spec, req.url)
               }
               injectedJavaScript={READ_COOKIE_JS}
-              onMessage={(e: WebViewMessageEvent) => {
+              onMessage={(e: WebViewMessageEvent): void => {
                 docCookie.current = e.nativeEvent.data;
               }}
-              onLoadEnd={() => void attempt(false)}
+              onLoadEnd={(): void => void attempt(false)}
               accessibilityLabel={t('Provider sign-in page')}
             />
           </View>

@@ -93,6 +93,24 @@ export class AccountRepo {
     ]);
   }
 
+  /** Replaces the overview order with the given ids (0, 1, 2, ...) in one transaction. */
+  async reorder(ids: string[]): Promise<void> {
+    await this.db.transaction(async () => {
+      for (let i = 0; i < ids.length; i++) {
+        await this.db.run('UPDATE accounts SET sort_order = ? WHERE id = ?', [i, ids[i]]);
+      }
+    });
+  }
+
+  /** Updates only the credential's metadata, keeping label, order, history and settings. */
+  async updateAuth(id: string, authMethod: AuthMethod, region?: string): Promise<void> {
+    await this.db.run('UPDATE accounts SET auth_method = ?, region = ? WHERE id = ?', [
+      authMethod,
+      region ?? null,
+      id,
+    ]);
+  }
+
   /** Removes the account and everything derived from it. (Credentials live in the keychain; see AccountService.) */
   async remove(id: string): Promise<void> {
     await this.db.transaction(async () => {
@@ -109,7 +127,6 @@ export class AccountRepo {
       ]) {
         await this.db.run(`DELETE FROM ${t} WHERE account_id = ?`, [id]);
       }
-      await this.db.run('DELETE FROM settings WHERE key = ?', [`favorite:${id}`]);
       await this.db.run('DELETE FROM settings WHERE key = ?', [`favorite:${id}`]);
       await this.db.run('DELETE FROM accounts WHERE id = ?', [id]);
     });
@@ -305,6 +322,43 @@ export class SnapshotRepo {
   }
 
   /**
+   * Values over the last `days` for meters whose history can be burned down: balances and
+   * unlimited spend meters. Keyed like alert meter keys, oldest first.
+   */
+  async recentMeterSamples(
+    accountId: string,
+    meters: Meter[],
+    days = 7,
+    nowMs = Date.now(),
+  ): Promise<Record<string, { at: number; value: number }[]>> {
+    const targets = meters.filter(
+      (m) =>
+        m.kind.type === 'balance' || (m.kind.type === 'amount' && m.kind.limit === undefined),
+    );
+    if (targets.length === 0) return {};
+    const rows = await this.db.all<SampleRow & { fetched_at: number }>(
+      `SELECT * FROM meter_samples
+        WHERE account_id = ? AND fetched_at >= ?
+        ORDER BY fetched_at ASC`,
+      [accountId, nowMs - days * DAY],
+    );
+    const out: Record<string, { at: number; value: number }[]> = {};
+    for (const m of targets) {
+      const key = `${m.id}${m.scope.type === 'model' ? `:${m.scope.name}` : ''}`;
+      const model = m.scope.type === 'model' ? m.scope.name : null;
+      out[key] = rows
+        .filter(
+          (r) =>
+            r.meter_id === m.id &&
+            (r.scope_model ?? null) === model &&
+            r.kind === m.kind.type,
+        )
+        .map((r) => ({ at: r.fetched_at, value: r.value }));
+    }
+    return out;
+  }
+
+  /**
    * Retention: samples older than 90 days are reduced to one per (account, meter, scope, hour);
    * snapshot rows left without samples are removed. Recent data is untouched.
    */
@@ -367,7 +421,14 @@ export class ManualStateRepo {
 // ---------------- alerts ----------------
 
 export type AlertKind =
-  'usage-over' | 'auth-expired' | 'window-reset' | 'renewal-soon' | 'early-reset';
+  | 'usage-over'
+  | 'auth-expired'
+  | 'window-reset'
+  | 'renewal-soon'
+  | 'early-reset'
+  | 'balance-low'
+  | 'spend-over'
+  | 'pace-exhaust';
 
 export interface AlertRule {
   id: string;

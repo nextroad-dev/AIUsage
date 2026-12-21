@@ -29,10 +29,9 @@ export function canRefresh(opts: {
   retryAfterMs?: number;
 }): boolean {
   if (opts.lastAttemptAt == null) return true;
-  const wait = Math.max(
-    opts.force ? 0 : MIN_REFRESH_INTERVAL_MS,
-    backoffMs(opts.failures),
-    opts.retryAfterMs ?? 0,
-  );
+  // Manual refresh bypasses the local interval and failure backoff, but still respects a
+  // server-provided Retry-After.
+  if (opts.force) return opts.now - opts.lastAttemptAt >= (opts.retryAfterMs ?? 0);
+  const wait = Math.max(MIN_REFRESH_INTERVAL_MS, backoffMs(opts.failures), opts.retryAfterMs ?? 0);
   return opts.now - opts.lastAttemptAt >= wait;
 }

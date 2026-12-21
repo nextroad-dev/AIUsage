@@ -4,7 +4,13 @@ import { CredentialManager } from '@/authkit/refresh';
 import { CredentialStore, memoryKv } from '@/authkit/secure';
 import { migrate } from '@/db/migrations';
 import { createRepos } from '@/db/repos';
-import { resetCoordinatorForTests, runRefreshCycle, type CycleDeps } from '@/refresh/coordinator';
+import {
+  resetCoordinatorForTests,
+  runAccountRefreshCycle,
+  runRefreshCycle,
+  type CycleDeps,
+} from '@/refresh/coordinator';
+import type { AccountView } from '@/data/summary';
 import { fakeFetch, NOW } from '@/test-utils/fetch';
 import { memoryDriver } from '@/test-utils/sqlite';
 import { CodexResetService, SOURCE } from '@/data/codex-reset/service';
@@ -243,5 +249,52 @@ describe('runRefreshCycle', () => {
     };
     const r = await runRefreshCycle(s.deps);
     expect(r).toEqual({ outcomes: {}, alertsSent: 0, pruned: false, timedOut: false });
+  });
+});
+
+describe('runAccountRefreshCycle', () => {
+  it('refreshes one account, evaluates and dispatches alerts, and publishes views', async () => {
+    const s = await setup({
+      [OR_KEY]: { json: { data: { limit: 10, usage: 9, usage_daily: 1 } } },
+      [OR_CREDITS]: { json: { data: { total_credits: 10, total_usage: 9 } } },
+    });
+    await s.addAuto('o', 'openrouter');
+    const publish = jest.fn().mockResolvedValue(undefined);
+    s.deps.publish = publish;
+
+    const outcome = await runAccountRefreshCycle(s.deps, 'o', { force: true });
+
+    expect(outcome.type).toBe('ok');
+    expect(s.sent).toHaveLength(1);
+    expect(s.sent[0].title).toContain('90%');
+    expect(publish).toHaveBeenCalledTimes(1);
+    const [views, publishedAt] = publish.mock.calls[0] as [AccountView[], Date];
+    expect(views.find((v) => v.account.id === 'o')?.snapshot).toBeTruthy();
+    expect(publishedAt).toBeInstanceOf(Date);
+
+    // the same reset cycle does not repeat the alert on the next refresh
+    await runAccountRefreshCycle(s.deps, 'o', { force: true });
+    expect(s.sent).toHaveLength(1);
+    expect(publish).toHaveBeenCalledTimes(2);
+  });
+
+  it('only refreshes the requested account and publishes once', async () => {
+    const s = await setup({
+      [POE]: { json: { current_point_balance: 1 } },
+      [OR_KEY]: { json: { data: { limit: 10, usage: 9, usage_daily: 1 } } },
+      [OR_CREDITS]: { json: { data: { total_credits: 10, total_usage: 9 } } },
+    });
+    await s.addAuto('p', 'poe');
+    await s.addAuto('o', 'openrouter');
+    const publish = jest.fn().mockResolvedValue(undefined);
+    s.deps.publish = publish;
+
+    const outcome = await runAccountRefreshCycle(s.deps, 'p', { force: true });
+
+    expect(outcome.type).toBe('ok');
+    expect(s.f.calls.filter((c) => c.url === POE)).toHaveLength(1);
+    expect(s.f.calls.some((c) => c.url.startsWith('https://openrouter.ai'))).toBe(false);
+    expect(s.sent).toHaveLength(0);
+    expect(publish).toHaveBeenCalledTimes(1);
   });
 });

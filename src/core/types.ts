@@ -1,5 +1,7 @@
 // Domain model. See docs/technical-design.md §4–§5.
 
+import type { HttpProviderSpec } from '@/core/spec-engine';
+
 export type MeterKind =
   | { type: 'percent'; used: number } // 0..100, only the ratio is known
   | { type: 'amount'; used: number; limit?: number; unit: string }
@@ -51,6 +53,8 @@ export type Credential =
       baseUrl?: string;
       /** API relays only: the recognised relay software, so refreshes skip detection */
       adapter?: string;
+      /** API relays only: optional user id paired with a system access token for account-level balance */
+      userId?: string;
     }
   | {
       type: 'oauth';
@@ -69,6 +73,10 @@ export interface FetchContext {
   now: () => Date;
   /** variant key, e.g. "intl" | "cn" */
   region?: string;
+  /** custom-spec accounts only: the validated declarative spec stored in local SQLite settings */
+  customSpec?: HttpProviderSpec;
+  /** API relays only: non-secret diagnostics reported by the relay plugin after a refresh */
+  onRelayMeta?: (meta: { type: string; version?: string; latencyMs?: number }) => void;
 }
 
 export interface ProviderPlugin {

@@ -43,7 +43,7 @@ afterEach(() => {
 });
 
 it('shows only the 24- and 48-hour reset chances, each with its band, and one source credit', async () => {
-  const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(true);
+  const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
   await render(<CodexResetSection now={NOW} />);
   expect(screen.getByText('Reset chance')).toBeTruthy();
   expect(screen.getByLabelText('Next 24 hours: 15%, Possible')).toBeTruthy();

@@ -3,7 +3,12 @@ import { detectEarlyResets, EARLY_RESET_KEY, type WeeklySeen } from '@/alerts/ea
 import { evaluateAlerts, mergeAlertSettings } from '@/alerts/evaluate';
 import { loadViews } from '@/data/load';
 import type { AccountView } from '@/data/summary';
-import { refreshAll, type RefreshDeps, type RefreshOutcome } from '@/refresh/refresh-account';
+import {
+  refreshAccount,
+  refreshAll,
+  type RefreshDeps,
+  type RefreshOutcome,
+} from '@/refresh/refresh-account';
 
 export interface CycleDeps extends RefreshDeps {
   notifier: Notifier;
@@ -43,13 +48,8 @@ async function maintenance(deps: CycleDeps): Promise<boolean> {
   return true;
 }
 
-async function doCycle(deps: CycleDeps, force: boolean): Promise<Omit<CycleResult, 'timedOut'>> {
+async function evaluateAndPublish(deps: CycleDeps, views: AccountView[]): Promise<number> {
   const { repos, now } = deps;
-  const outcomes = await refreshAll(deps, { force });
-  void Promise.resolve()
-    .then(() => deps.refreshPublicData?.())
-    .catch(() => {});
-  const views = await loadViews(repos, now());
   const settings = mergeAlertSettings(await repos.settings.getJson('alerts', null));
   const events = evaluateAlerts({
     views: views.filter((v) => v.source === 'auto'),
@@ -73,8 +73,31 @@ async function doCycle(deps: CycleDeps, force: boolean): Promise<Omit<CycleResul
     now: () => now().getTime(),
   });
   await deps.publish?.(views, now()).catch(() => {});
+  return sent;
+}
+
+async function doCycle(deps: CycleDeps, force: boolean): Promise<Omit<CycleResult, 'timedOut'>> {
+  const { repos, now } = deps;
+  const outcomes = await refreshAll(deps, { force });
+  void Promise.resolve()
+    .then(() => deps.refreshPublicData?.())
+    .catch(() => {});
+  const views = await loadViews(repos, now());
+  const alertsSent = await evaluateAndPublish(deps, views);
   const pruned = await maintenance(deps);
-  return { outcomes, alertsSent: sent, pruned };
+  return { outcomes, alertsSent, pruned };
+}
+
+/** Refresh one account, then run the same alert/reset evaluation and widget sync as a full cycle. */
+export async function runAccountRefreshCycle(
+  deps: CycleDeps,
+  accountId: string,
+  opts: { force?: boolean } = {},
+): Promise<RefreshOutcome> {
+  const outcome = await refreshAccount(deps, accountId, opts);
+  const views = await loadViews(deps.repos, deps.now());
+  await evaluateAndPublish(deps, views);
+  return outcome;
 }
 
 /**

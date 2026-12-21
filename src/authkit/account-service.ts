@@ -70,6 +70,66 @@ export class AccountService {
     });
   }
 
+  /**
+   * Replace an automatic account's credential in place, keeping its id, label, order, history,
+   * prices and alert overrides. Only a supported credential replaces the stored one.
+   */
+  async updateCredential(
+    accountId: string,
+    cred: Credential,
+    opts?: { authMethod?: AuthMethod; region?: string },
+  ): Promise<void> {
+    await withAccountLock(accountId, async () => {
+      const account = await this.repos.accounts.get(accountId);
+      if (!account) throw new Error(`account ${accountId} does not exist`);
+      if (
+        account.manual ||
+        account.authMethod === 'manual' ||
+        account.authMethod === 'webviewSession'
+      )
+        throw new Error('Only supported OAuth or API-key accounts can be updated.');
+      const authMethod = opts?.authMethod ?? account.authMethod;
+      const region = opts?.region !== undefined ? opts.region : account.region;
+      if (!supportsCredential(account.providerId, authMethod, cred))
+        throw new Error('Only supported OAuth or API-key credentials can be saved.');
+      const previous = await this.creds.load(accountId);
+      if (
+        previous?.type === 'oauth' &&
+        cred.type === 'oauth' &&
+        previous.accountId &&
+        cred.accountId &&
+        previous.accountId !== cred.accountId
+      ) {
+        throw new Error('The signed-in account does not match.');
+      }
+      try {
+        await this.creds.save(accountId, cred);
+        if (authMethod !== account.authMethod || region !== account.region)
+          await this.repos.accounts.updateAuth(accountId, authMethod, region);
+      } catch (error) {
+        if (previous) await this.creds.save(accountId, previous);
+        else await this.creds.remove(accountId);
+        await this.repos.accounts.updateAuth(accountId, account.authMethod, account.region);
+        throw error;
+      }
+    });
+  }
+
+  /** API relays only: the saved relay address, never the key. */
+  async getRelayBaseUrl(accountId: string): Promise<string | undefined> {
+    return (await this.getRelayInfo(accountId)).baseUrl;
+  }
+
+  /** API relays only: non-secret connection metadata, never the key. */
+  async getRelayInfo(accountId: string): Promise<{ baseUrl?: string; userId?: string }> {
+    const cred = await this.creds.load(accountId);
+    if (cred?.type !== 'apiKey') return {};
+    const info: { baseUrl?: string; userId?: string } = {};
+    if (cred.baseUrl) info.baseUrl = cred.baseUrl;
+    if (cred.userId) info.userId = cred.userId;
+    return info;
+  }
+
   /** "Sign out and delete credentials": removes secrets and all stored data for the account. */
   async remove(accountId: string): Promise<void> {
     await withAccountLock(accountId, async () => {

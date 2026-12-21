@@ -1,17 +1,20 @@
 import * as Notifications from 'expo-notifications';
 import { useRouter } from 'expo-router';
-import { useEffect, useRef } from 'react';
-import { AppState } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AppState, Linking } from 'react-native';
 
+import { shouldRelock } from '@/authkit/biometric';
 import { configureNotificationHandler } from '@/alerts/expo-notifier';
 import { mergeAlertSettings } from '@/alerts/evaluate';
 import { useRefreshAll, useServices } from '@/data/hooks';
+import { usePreferences } from '@/providers/preferences';
 import { syncBackgroundRegistration } from '@/refresh/background';
+import { BiometricLockOverlay } from '@/ui/biometric-lock';
 
 /**
  * Side effects that live as long as the app: notification banners, background registration,
- * refresh when the app comes to the foreground, and opening the account behind a tapped
- * notification. Renders nothing.
+ * refresh when the app comes to the foreground, opening the account behind a tapped
+ * notification, and the biometric app lock. Renders only the lock cover when locked.
  */
 export function AppLifecycle() {
   const router = useRouter();
@@ -19,6 +22,17 @@ export function AppLifecycle() {
   const { mutate: refresh } = useRefreshAll();
   const last = Notifications.useLastNotificationResponse();
   const handled = useRef<string | undefined>(undefined);
+  const { biometricLock, biometricLoaded } = usePreferences();
+  const [locked, setLocked] = useState(false);
+  const coldStartChecked = useRef(false);
+  const initialUrlChecked = useRef(false);
+  const backgroundedAt = useRef<number | undefined>(undefined);
+  const authenticating = useRef(false);
+
+  const unlock = useCallback(() => setLocked(false), []);
+  const onAuthenticatingChange = useCallback((active: boolean) => {
+    authenticating.current = active;
+  }, []);
 
   useEffect(() => {
     configureNotificationHandler();
@@ -40,6 +54,40 @@ export function AppLifecycle() {
     return () => sub.remove();
   }, [services, refresh]);
 
+  // Android home screen widget refresh tap opens usage://?refresh=1.
+  useEffect(() => {
+    if (!services) return;
+    const handleUrl = (url: string | null | undefined) => {
+      if (!url) return;
+      try {
+        const parsed = new URL(url);
+        if (parsed.searchParams.get('refresh') === '1') refresh({ force: true });
+      } catch {
+        // ignore malformed URLs
+      }
+    };
+    if (!initialUrlChecked.current) {
+      initialUrlChecked.current = true;
+      try {
+        const initial = Linking.getInitialURL?.();
+        if (initial) {
+          void Promise.resolve(initial)
+            .then((url) => handleUrl(url))
+            .catch(() => {});
+        }
+      } catch {
+        // ignore unavailable Linking API
+      }
+    }
+    let sub: { remove(): void } | undefined;
+    try {
+      sub = Linking.addEventListener?.('url', ({ url }) => handleUrl(url));
+    } catch {
+      // ignore unavailable Linking API
+    }
+    return () => sub?.remove?.();
+  }, [services, refresh]);
+
   useEffect(() => {
     if (!last) return;
     const id = last.notification.request.identifier;
@@ -49,5 +97,57 @@ export function AppLifecycle() {
     if (typeof accountId === 'string') router.push(`/account/${accountId}`);
   }, [last, router]);
 
-  return null;
+  // Cold start: wait for the stored preference, then lock once if it was enabled. The state write
+  // is scheduled after the effect body so this effect only reacts to the settled preference.
+  useEffect(() => {
+    if (!biometricLoaded || coldStartChecked.current) return;
+    coldStartChecked.current = true;
+    if (biometricLock) queueMicrotask(() => setLocked(true));
+  }, [biometricLoaded, biometricLock]);
+
+  // Turning the lock off in Settings releases any active cover immediately.
+  useEffect(() => {
+    if (biometricLock) return;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) setLocked(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [biometricLock]);
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      // The OS Face ID / Touch ID sheet moves the app through inactive (and sometimes background);
+      // those transitions belong to the prompt, not to the user leaving the app.
+      if (authenticating.current) return;
+      if (state === 'background') {
+        backgroundedAt.current = Date.now();
+        return;
+      }
+      if (state === 'active') {
+        const since = backgroundedAt.current;
+        backgroundedAt.current = undefined;
+        if (
+          shouldRelock({
+            enabled: biometricLock,
+            backgroundedAt: since,
+            now: Date.now(),
+          })
+        ) {
+          setLocked(true);
+        }
+      }
+    });
+    return () => sub.remove();
+  }, [biometricLock]);
+
+  return (
+    <BiometricLockOverlay
+      locked={locked}
+      onUnlock={unlock}
+      onAuthenticatingChange={onAuthenticatingChange}
+    />
+  );
 }

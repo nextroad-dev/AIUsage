@@ -2,7 +2,9 @@ import type { SqlDriver } from '@/db/driver';
 
 export interface Migration {
   version: number;
-  sql: string;
+  sql?: string;
+  /** Runs inside the migration transaction; for conditional, idempotent changes. */
+  run?: (db: SqlDriver) => Promise<void>;
 }
 
 /**
@@ -98,9 +100,15 @@ export const MIGRATIONS: Migration[] = [
     `,
   },
   {
-    version: 2,
-    // when the provider says the paid plan renews or ends; NULL when unknown
-    sql: `ALTER TABLE snapshots ADD COLUMN renews_at INTEGER;`,
+    version: 3,
+    // v2 was released twice (account_health and renews_at), so databases created with only the
+    // first v2 are still at user_version 2. Ensure the column idempotently.
+    async run(db) {
+      const columns = await db.all<{ name: string }>('PRAGMA table_info(snapshots)');
+      if (!columns.some((c) => c.name === 'renews_at')) {
+        await db.exec('ALTER TABLE snapshots ADD COLUMN renews_at INTEGER;');
+      }
+    },
   },
 ];
 
@@ -115,6 +123,11 @@ export async function migrate(
   migrations: Migration[] = MIGRATIONS,
 ): Promise<number> {
   const sorted = [...migrations].sort((a, b) => a.version - b.version);
+  for (let i = 1; i < sorted.length; i++) {
+    if (sorted[i].version === sorted[i - 1].version) {
+      throw new Error(`duplicate migration version: v${sorted[i].version}`);
+    }
+  }
   const installed = await currentVersion(db);
   const latest = sorted.length ? sorted[sorted.length - 1].version : 0;
   if (installed > latest) {
@@ -123,7 +136,8 @@ export async function migrate(
   for (const m of sorted) {
     if (m.version <= installed) continue;
     await db.transaction(async () => {
-      await db.exec(m.sql);
+      if (m.sql !== undefined) await db.exec(m.sql);
+      if (m.run) await m.run(db);
       await db.exec(`PRAGMA user_version = ${m.version}`);
     });
   }

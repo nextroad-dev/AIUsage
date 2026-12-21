@@ -10,6 +10,7 @@ const APPEARANCE_KEY = 'appearance-setting';
 const ACCENT_KEY = 'accent-setting';
 const METER_DISPLAY_KEY = 'meter-display';
 const SPONSOR_KEY = 'sponsor-card-dismissed';
+const BIOMETRIC_LOCK_KEY = 'biometric-lock';
 
 export type MeterDisplay = 'used' | 'remaining';
 
@@ -21,10 +22,15 @@ interface Preferences {
   accentSetting: AccentName;
   /** the sponsor card at the top of Settings was closed; About then offers the link instead */
   sponsorDismissed: boolean;
+  /** require Face ID / fingerprint to reopen the app */
+  biometricLock: boolean;
+  /** true once the stored lock preference has been read (cold-start lock waits for this) */
+  biometricLoaded: boolean;
   setLocaleSetting: (v: LocaleSetting) => void;
   setThemeSetting: (v: ThemeSetting) => void;
   setAccentSetting: (v: AccentName) => void;
   setSponsorDismissed: (v: boolean) => void;
+  setBiometricLock: (v: boolean) => void;
 }
 
 const PreferencesContext = createContext<Preferences>({
@@ -34,10 +40,13 @@ const PreferencesContext = createContext<Preferences>({
   themeSetting: 'system',
   accentSetting: DEFAULT_ACCENT,
   sponsorDismissed: false,
+  biometricLock: false,
+  biometricLoaded: false,
   setLocaleSetting: () => {},
   setThemeSetting: () => {},
   setAccentSetting: () => {},
   setSponsorDismissed: () => {},
+  setBiometricLock: () => {},
 });
 
 /**
@@ -51,17 +60,20 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
   const [themeSetting, setThemeState] = useState<ThemeSetting>('system');
   const [accentSetting, setAccentState] = useState<AccentName>(DEFAULT_ACCENT);
   const [sponsorDismissed, setSponsorState] = useState(false);
+  const [biometricLock, setBiometricState] = useState(false);
+  const [biometricLoaded, setBiometricLoaded] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
     getServices()
       .then(async (s) => {
-        const [l, a, c, d, display] = await Promise.all([
+        const [l, a, c, d, display, b] = await Promise.all([
           s.repos.settings.getJson<LocaleSetting>(LOCALE_KEY, 'system'),
           s.repos.settings.getJson<ThemeSetting>(APPEARANCE_KEY, 'system'),
           s.repos.settings.getJson<unknown>(ACCENT_KEY, DEFAULT_ACCENT),
           s.repos.settings.getJson<boolean>(SPONSOR_KEY, false),
           s.repos.settings.getJson<MeterDisplay>(METER_DISPLAY_KEY, 'used'),
+          s.repos.settings.getJson<boolean>(BIOMETRIC_LOCK_KEY, false),
         ]);
         if (cancelled) return;
         setMeterDisplayState(display === 'remaining' ? 'remaining' : 'used');
@@ -70,10 +82,13 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
         // an unknown stored value (e.g. a colour removed in a later version) falls back to the default
         setAccentState(isAccentName(c) ? c : DEFAULT_ACCENT);
         setSponsorState(d === true);
+        setBiometricState(b === true);
+        setBiometricLoaded(true);
         setLocale(resolveLocale(l));
       })
       .catch(() => {
-        // storage unavailable: stay on system defaults
+        // storage unavailable: stay on system defaults, but stop waiting for the lock preference
+        if (!cancelled) setBiometricLoaded(true);
       });
     return () => {
       cancelled = true;
@@ -125,6 +140,13 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
       .catch(() => {});
   }, []);
 
+  const setBiometricLock = useCallback((v: boolean) => {
+    setBiometricState(v);
+    getServices()
+      .then((s) => s.repos.settings.setJson(BIOMETRIC_LOCK_KEY, v))
+      .catch(() => {});
+  }, []);
+
   return (
     <PreferencesContext.Provider
       value={{
@@ -134,10 +156,13 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
         themeSetting,
         accentSetting,
         sponsorDismissed,
+        biometricLock,
+        biometricLoaded,
         setLocaleSetting,
         setThemeSetting,
         setAccentSetting,
         setSponsorDismissed,
+        setBiometricLock,
       }}
     >
       {children}
