@@ -498,6 +498,7 @@ export const zh: Record<string, string> = {
   'Could not update this connection': '无法更新此连接',
   'Could not update the connection. Please try again.': '无法更新连接，请重试。',
   'This account cannot be updated here.': '无法在这里更新此账号。',
+  'Start fresh history': '从新历史开始',
 
   // biometric app lock
   'AI Usage': 'AI Usage',

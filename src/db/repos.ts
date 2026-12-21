@@ -111,12 +111,39 @@ export class AccountRepo {
     ]);
   }
 
+  /**
+   * Drops stored usage history and alert firing state while keeping the account row, label,
+   * settings, alert rules and health. Used when a reconnect cannot verify the upstream identity,
+   * so old and new usage are never mixed.
+   */
+  async clearHistory(id: string): Promise<void> {
+    await this.db.transaction(async () => {
+      await this.db.run(
+        `DELETE FROM alert_state
+         WHERE rule_id != 'codex|global-reset'
+           AND (
+             rule_id IN (SELECT id FROM alert_rules WHERE account_id = ?)
+             OR substr(rule_id, 1, length(?) + 1) = ? || '|'
+           )`,
+        [id, id, id],
+      );
+      for (const t of ['manual_state', 'meter_samples', 'snapshots']) {
+        await this.db.run(`DELETE FROM ${t} WHERE account_id = ?`, [id]);
+      }
+    });
+  }
+
   /** Removes the account and everything derived from it. (Credentials live in the keychain; see AccountService.) */
   async remove(id: string): Promise<void> {
     await this.db.transaction(async () => {
       await this.db.run(
-        'DELETE FROM alert_state WHERE rule_id IN (SELECT id FROM alert_rules WHERE account_id = ?)',
-        [id],
+        `DELETE FROM alert_state
+         WHERE rule_id != 'codex|global-reset'
+           AND (
+             rule_id IN (SELECT id FROM alert_rules WHERE account_id = ?)
+             OR substr(rule_id, 1, length(?) + 1) = ? || '|'
+           )`,
+        [id, id, id],
       );
       for (const t of [
         'alert_rules',
@@ -499,6 +526,14 @@ export class AlertRepo {
         cycleKey,
       ])) !== null
     );
+  }
+
+  /** Forgets one firing record so the same cycle can alert again after usage drops below threshold. */
+  async clearFired(ruleId: string, cycleKey: string): Promise<void> {
+    await this.db.run('DELETE FROM alert_state WHERE rule_id = ? AND cycle_key = ?', [
+      ruleId,
+      cycleKey,
+    ]);
   }
 
   /** Cycles older than the cutoff can never match again. */

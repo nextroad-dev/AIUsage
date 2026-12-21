@@ -12,7 +12,7 @@ async function setup() {
   await migrate(db);
   const repos = createRepos(db);
   const creds = new CredentialStore(memoryKv());
-  return { repos, creds, service: new AccountService(repos, creds) };
+  return { db, repos, creds, service: new AccountService(repos, creds) };
 }
 
 describe('AccountService.updateCredential', () => {
@@ -100,9 +100,9 @@ describe('AccountService.updateCredential', () => {
     await expect(
       s.service.updateCredential('acc', { type: 'session', cookies: { sid: 's' } }),
     ).rejects.toThrow(/Only supported/);
-    await expect(
-      s.service.updateCredential('acc', { type: 'apiKey', key: '   ' }),
-    ).rejects.toThrow(/Only supported/);
+    await expect(s.service.updateCredential('acc', { type: 'apiKey', key: '   ' })).rejects.toThrow(
+      /Only supported/,
+    );
     await expect(
       s.service.updateCredential(
         'acc',
@@ -191,6 +191,152 @@ describe('AccountService.updateCredential', () => {
       region: 'cn',
     });
     expect(await s.creds.load('acc')).toEqual({ type: 'apiKey', key: 'rotated-key' });
+  });
+
+  const historySnapshot = (accountId: string, providerId = 'openrouter'): UsageSnapshot => ({
+    providerId,
+    accountId,
+    fetchedAt: NOW.toISOString(),
+    status: { type: 'ok' },
+    meters: [
+      {
+        id: 'usage_daily',
+        label: 'Spend: today',
+        kind: { type: 'amount', used: 1, unit: 'USD' },
+        scope: { type: 'overall' },
+      },
+    ],
+  });
+
+  it('keeps history when a reconnected OAuth credential has the same upstream account id', async () => {
+    const s = await setup();
+    await s.repos.accounts.create({
+      id: 'codex',
+      providerId: 'codex',
+      label: 'Codex',
+      authMethod: 'oauthPkce',
+      createdAt: 1,
+    });
+    await s.creds.save('codex', {
+      type: 'oauth',
+      accessToken: 'old-token',
+      accountId: 'user-1',
+    });
+    const old = historySnapshot('codex', 'codex');
+    await s.repos.snapshots.save(old);
+
+    await s.service.updateCredential('codex', {
+      type: 'oauth',
+      accessToken: 'new-token',
+      accountId: 'user-1',
+    });
+
+    expect(await s.creds.load('codex')).toEqual({
+      type: 'oauth',
+      accessToken: 'new-token',
+      accountId: 'user-1',
+    });
+    expect(await s.repos.snapshots.latest('codex', 'codex')).toEqual(old);
+  });
+
+  it('rejects a different OAuth account id without changing the credential or history', async () => {
+    const s = await setup();
+    await s.repos.accounts.create({
+      id: 'codex',
+      providerId: 'codex',
+      label: 'Codex',
+      authMethod: 'oauthPkce',
+      createdAt: 1,
+    });
+    await s.creds.save('codex', {
+      type: 'oauth',
+      accessToken: 'old-token',
+      accountId: 'user-1',
+    });
+    const old = historySnapshot('codex', 'codex');
+    await s.repos.snapshots.save(old);
+
+    await expect(
+      s.service.updateCredential('codex', {
+        type: 'oauth',
+        accessToken: 'other-token',
+        accountId: 'user-2',
+      }),
+    ).rejects.toThrow(/does not match/);
+
+    expect(await s.creds.load('codex')).toEqual({
+      type: 'oauth',
+      accessToken: 'old-token',
+      accountId: 'user-1',
+    });
+    expect(await s.repos.accounts.get('codex')).toMatchObject({ authMethod: 'oauthPkce' });
+    expect(await s.repos.snapshots.latest('codex', 'codex')).toEqual(old);
+  });
+
+  it('keeps API key history when clearHistory is false', async () => {
+    const s = await setup();
+    await s.repos.accounts.create({
+      id: 'acc',
+      providerId: 'openrouter',
+      label: 'Work',
+      authMethod: 'apiKey',
+      createdAt: 1,
+    });
+    await s.creds.save('acc', { type: 'apiKey', key: 'old-key' });
+    const old = historySnapshot('acc');
+    await s.repos.snapshots.save(old);
+    await s.repos.manual.set('acc', 'usage_daily', 1, NOW.toISOString());
+
+    await s.service.updateCredential(
+      'acc',
+      { type: 'apiKey', key: 'new-key' },
+      { clearHistory: false },
+    );
+
+    expect(await s.creds.load('acc')).toEqual({ type: 'apiKey', key: 'new-key' });
+    expect(await s.repos.snapshots.latest('acc', 'openrouter')).toEqual(old);
+    expect(await s.repos.manual.get('acc')).toHaveProperty('usage_daily');
+  });
+
+  it('clears API key history and alert state when clearHistory is true, keeping label and rules', async () => {
+    const s = await setup();
+    await s.repos.accounts.create({
+      id: 'acc',
+      providerId: 'openrouter',
+      label: 'Work',
+      authMethod: 'apiKey',
+      createdAt: 1,
+    });
+    await s.creds.save('acc', { type: 'apiKey', key: 'old-key' });
+    await s.repos.snapshots.save(historySnapshot('acc'));
+    await s.repos.manual.set('acc', 'usage_daily', 1, NOW.toISOString());
+    const rule = {
+      id: 'rule-1',
+      accountId: 'acc',
+      meterId: 'usage_daily',
+      kind: 'usage-over' as const,
+      threshold: 0.8,
+      enabled: true,
+    };
+    await s.repos.alerts.upsertRule(rule);
+    await s.repos.alerts.markFired('rule-1', 'cycle-1', 100);
+
+    await s.service.updateCredential(
+      'acc',
+      { type: 'apiKey', key: 'new-key' },
+      { clearHistory: true },
+    );
+
+    expect(await s.creds.load('acc')).toEqual({ type: 'apiKey', key: 'new-key' });
+    expect(await s.repos.accounts.get('acc')).toMatchObject({
+      label: 'Work',
+      authMethod: 'apiKey',
+    });
+    expect(await s.repos.alerts.rules('acc')).toEqual([rule]);
+    expect(await s.repos.snapshots.latest('acc', 'openrouter')).toBeNull();
+    expect(await s.repos.manual.get('acc')).toEqual({});
+    expect(await s.repos.alerts.hasFired('rule-1', 'cycle-1')).toBe(false);
+    expect(await s.db.all('SELECT * FROM meter_samples WHERE account_id = ?', ['acc'])).toEqual([]);
   });
 });
 

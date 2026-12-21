@@ -41,6 +41,7 @@ import { enterFade, enterItem, exitFade, layoutShift } from '@/ui/motion';
 import { Notice } from '@/ui/notice';
 import { unlimitedKeyHint } from '@/ui/relay-hints';
 import { SpecJsonField } from '@/ui/spec-json-field';
+import { ToggleRow } from '@/ui/toggles';
 
 const UNSUPPORTED_MESSAGE =
   'The key was accepted but the response was not recognized. The service may have changed, or this key type has no usage data.';
@@ -175,6 +176,7 @@ function ProviderReconnectPanel({
   );
   const [region, setRegion] = useState(accountRegion ?? meta.regions?.[0]?.key);
   const [apiKey, setApiKey] = useState('');
+  const [clearHistory, setClearHistory] = useState(false);
   const [busy, setBusy] = useState(false);
   const saving = useRef(false);
   const [result, setResult] = useState<ValidationResult | null>(null);
@@ -198,7 +200,11 @@ function ProviderReconnectPanel({
         haptics.error();
         return;
       }
-      await services.accounts.updateCredential(accountId, cred, { authMethod, region });
+      await services.accounts.updateCredential(accountId, cred, {
+        authMethod,
+        region,
+        clearHistory: mode === 'key' && clearHistory,
+      });
       await services.repos.snapshots.save({ ...res.snapshot, accountId });
       await services.repos.health.recordSuccess(accountId, Date.now());
       await Promise.all([
@@ -292,6 +298,12 @@ function ProviderReconnectPanel({
               editable={!busy}
               placeholder={isToken ? 'github_pat_…' : 'sk-…'}
             />
+            <ToggleRow
+              label={t('Start fresh history')}
+              value={clearHistory}
+              onChange={setClearHistory}
+              disabled={busy}
+            />
             <Button
               title={t('Check and update')}
               onPress={() => update({ type: 'apiKey', key: apiKey.trim() }, 'apiKey')}
@@ -334,13 +346,7 @@ function ProviderReconnectPanel({
   );
 }
 
-function RelayReconnectPanel({
-  accountId,
-  services,
-}: {
-  accountId: string;
-  services?: Services;
-}) {
+function RelayReconnectPanel({ accountId, services }: { accountId: string; services?: Services }) {
   const router = useRouter();
   const qc = useQueryClient();
   const theme = useTheme();
@@ -352,6 +358,7 @@ function RelayReconnectPanel({
   const [showUserId, setShowUserId] = useState(false);
   const editedUser = useRef(false);
   const [apiKey, setApiKey] = useState('');
+  const [clearHistory, setClearHistory] = useState(false);
   const [inspecting, setInspecting] = useState(false);
   const [saving, setSaving] = useState(false);
   const [result, setResult] = useState<RelayInspection>();
@@ -424,7 +431,8 @@ function RelayReconnectPanel({
     }
   };
 
-  const canUpdate = !!result && result.key.valid !== false && result.billing.supported && !!services;
+  const canUpdate =
+    !!result && result.key.valid !== false && result.billing.supported && !!services;
 
   const update = async () => {
     if (!result || !services || saving) return;
@@ -440,7 +448,10 @@ function RelayReconnectPanel({
         ...(uid ? { userId: uid } : {}),
       };
       const snapshot = relaySnapshot(accountId, result.billing, result.adapter, new Date());
-      await services.accounts.updateCredential(accountId, cred, { authMethod: 'apiKey' });
+      await services.accounts.updateCredential(accountId, cred, {
+        authMethod: 'apiKey',
+        clearHistory,
+      });
       await services.repos.snapshots.save({ ...snapshot, accountId });
       await services.repos.health.recordSuccess(accountId, Date.now());
       await setRelayMeta(services.repos, accountId, {
@@ -525,7 +536,12 @@ function RelayReconnectPanel({
       />
 
       {result ? (
-        <Animated.View entering={enterFade} exiting={exitFade} layout={layoutShift}>
+        <Animated.View
+          entering={enterFade}
+          exiting={exitFade}
+          layout={layoutShift}
+          style={{ gap: Spacing.three }}
+        >
           <Section title={t('Detected')}>
             <Animated.View entering={enterItem(0)} style={{ gap: Spacing.half }}>
               <ThemedText type="subtitle">{result.provider.name}</ThemedText>
@@ -607,7 +623,15 @@ function RelayReconnectPanel({
           </Section>
 
           {canUpdate ? (
-            <Button title={t('Update')} onPress={update} loading={saving} />
+            <>
+              <ToggleRow
+                label={t('Start fresh history')}
+                value={clearHistory}
+                onChange={setClearHistory}
+                disabled={saving}
+              />
+              <Button title={t('Update')} onPress={update} loading={saving} />
+            </>
           ) : null}
         </Animated.View>
       ) : null}
@@ -638,6 +662,7 @@ function CustomSpecReconnectPanel({
   const [loaded, setLoaded] = useState(false);
   const edited = useRef(false);
   const [apiKey, setApiKey] = useState('');
+  const [clearHistory, setClearHistory] = useState(false);
   const [busy, setBusy] = useState(false);
   const saving = useRef(false);
   const [result, setResult] = useState<ValidationResult | null>(null);
@@ -694,7 +719,7 @@ function CustomSpecReconnectPanel({
       await services.accounts.updateCredential(
         accountId,
         { type: 'apiKey', key },
-        { authMethod: 'apiKey' },
+        { authMethod: 'apiKey', clearHistory },
       );
       await setCustomSpec(services.repos, accountId, parsed.spec);
       await services.repos.snapshots.save({
@@ -742,6 +767,12 @@ function CustomSpecReconnectPanel({
         }}
         error={specError}
         editable={!busy}
+      />
+      <ToggleRow
+        label={t('Start fresh history')}
+        value={clearHistory}
+        onChange={setClearHistory}
+        disabled={busy}
       />
       <Button
         title={t('Check and update')}

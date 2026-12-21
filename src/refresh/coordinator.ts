@@ -1,6 +1,6 @@
 import { dispatchAlerts, type Notifier } from '@/alerts/dispatch';
 import { detectEarlyResets, EARLY_RESET_KEY, type WeeklySeen } from '@/alerts/early-reset';
-import { evaluateAlerts, mergeAlertSettings } from '@/alerts/evaluate';
+import { evaluateAlerts, mergeAlertSettings, rearmableAlerts } from '@/alerts/evaluate';
 import { loadViews } from '@/data/load';
 import type { AccountView } from '@/data/summary';
 import {
@@ -51,10 +51,12 @@ async function maintenance(deps: CycleDeps): Promise<boolean> {
 async function evaluateAndPublish(deps: CycleDeps, views: AccountView[]): Promise<number> {
   const { repos, now } = deps;
   const settings = mergeAlertSettings(await repos.settings.getJson('alerts', null));
+  const overrides = await repos.alerts.rules();
+  const autoViews = views.filter((v) => v.source === 'auto');
   const events = evaluateAlerts({
-    views: views.filter((v) => v.source === 'auto'),
+    views: autoViews,
     settings,
-    overrides: await repos.alerts.rules(),
+    overrides,
     now: now(),
   });
   // early resets compare with the previous refresh, so the state is kept even with the setting off
@@ -67,10 +69,12 @@ async function evaluateAndPublish(deps: CycleDeps, views: AccountView[]): Promis
   );
   events.push(...early.events);
   await repos.settings.setJson(EARLY_RESET_KEY, early.next).catch(() => {});
+  const rearm = rearmableAlerts({ views: autoViews, settings, overrides });
   const { sent } = await dispatchAlerts(events, {
     alerts: repos.alerts,
     notifier: deps.notifier,
     now: () => now().getTime(),
+    rearm,
   });
   await deps.publish?.(views, now()).catch(() => {});
   return sent;

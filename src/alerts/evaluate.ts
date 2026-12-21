@@ -1,10 +1,4 @@
-import {
-  daysUntil,
-  formatAmount,
-  formatCountdown,
-  formatDate,
-  formatNumber,
-} from '@/core/format';
+import { daysUntil, formatAmount, formatCountdown, formatDate, formatNumber } from '@/core/format';
 import { countdown, cycleKey, usedFraction } from '@/core/meter-utils';
 import type { Meter } from '@/core/types';
 import { deriveStatus, effectiveRenewalAt, type AccountView } from '@/data/summary';
@@ -87,11 +81,7 @@ function ruleFor(
 ): AlertRule | undefined {
   const model = m.scope.type === 'model' ? m.scope.name : undefined;
   return rules.find(
-    (r) =>
-      r.accountId === accountId &&
-      r.kind === kind &&
-      r.meterId === m.id &&
-      r.model === model,
+    (r) => r.accountId === accountId && r.kind === kind && r.meterId === m.id && r.model === model,
   );
 }
 
@@ -141,6 +131,9 @@ export function choiceFor(rules: AlertRule[], accountId: string, m: Meter): Over
 
 /** A window counts as used up once it reads as 100% (providers round, e.g. 99.6%). */
 export const USED_UP = 0.995;
+
+/** Usage must drop this far below a threshold before a no-reset alert can fire again. */
+export const REARM_HYSTERESIS = 0.02;
 
 const pctText = (f: number) => `${formatNumber(Math.round(f * 100), 0)}%`;
 
@@ -344,4 +337,39 @@ export function evaluateAlerts(input: {
     }
   }
   return events;
+}
+
+/**
+ * Usage-over rules whose meter has no reset time and whose usage is clearly back below the
+ * threshold (e.g. a replaced key or a raised limit) can be re-armed, so a later crossing alerts
+ * again. Meters with a reset time already get a fresh cycle key on reset.
+ */
+export function rearmableAlerts(input: {
+  views: AccountView[];
+  settings: AlertSettings;
+  overrides: AlertRule[];
+}): { ruleId: string; cycleKey: string }[] {
+  const { views, settings, overrides } = input;
+  if (!settings.enabled) return [];
+  const out: { ruleId: string; cycleKey: string }[] = [];
+  for (const v of views) {
+    if (v.source === 'legacy') continue;
+    if (v.paused) continue;
+    for (const m of v.snapshot?.meters ?? []) {
+      if (m.resetsAt) continue;
+      const f = usedFraction(m);
+      if (f === undefined) continue;
+      const ov = overrideFor(overrides, v.account.id, m);
+      if (ov && !ov.enabled) continue;
+      const thresholds = ov ? [ov.threshold] : settings.thresholds;
+      const key = meterKey(m);
+      const ck = cycleKey(v.account.id, m);
+      for (const th of thresholds) {
+        if (f === 0 || f < th - REARM_HYSTERESIS) {
+          out.push({ ruleId: `${v.account.id}|${key}|usage-over|${th}`, cycleKey: ck });
+        }
+      }
+    }
+  }
+  return out;
 }

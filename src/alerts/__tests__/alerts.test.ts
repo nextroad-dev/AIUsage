@@ -6,6 +6,8 @@ import {
   DEFAULT_ALERT_SETTINGS,
   evaluateAlerts,
   mergeAlertSettings,
+  REARM_HYSTERESIS,
+  rearmableAlerts,
   spendCapRuleFor,
   type AlertEvent,
   type AlertSettings,
@@ -153,6 +155,93 @@ describe('usage-over rule', () => {
         rule({ enabled: false, accountId: 'zzz' }),
       ]),
     ).toHaveLength(2);
+  });
+});
+
+describe('rearmableAlerts', () => {
+  const usageView = (used: number, resetsAt?: string) => view([pct('key_limit', used, resetsAt)]);
+  const rearm = (
+    views: AccountView[],
+    settings: Partial<AlertSettings> = {},
+    rules: AlertRule[] = [],
+  ) => rearmableAlerts({ views, settings: mergeAlertSettings(settings), overrides: rules });
+
+  it('re-arms a meter without a reset time only once usage drops below threshold minus hysteresis', () => {
+    expect(REARM_HYSTERESIS).toBe(0.02);
+    expect(rearm([usageView(86)], { thresholds: [0.8] })).toEqual([]);
+    expect(rearm([usageView(79)], { thresholds: [0.8] })).toEqual([]); // inside the 2% band
+    expect(rearm([usageView(50)], { thresholds: [0.8] })).toEqual([
+      { ruleId: 'a|key_limit|usage-over|0.8', cycleKey: 'a:key_limit:none' },
+    ]);
+    expect(rearm([usageView(0)], { thresholds: [0.8] })).toHaveLength(1);
+  });
+
+  it('never re-arms meters with a reset time, disabled alerts, off overrides or inactive accounts', () => {
+    expect(rearm([usageView(50, inHours(5))])).toEqual([]);
+    expect(rearm([usageView(50)], { enabled: false })).toEqual([]);
+    expect(rearm([view([pct('key_limit', 50)], { source: 'legacy' })])).toEqual([]);
+    expect(rearm([view([pct('key_limit', 50)], { paused: true })])).toEqual([]);
+    const rule = (over: Partial<AlertRule> = {}): AlertRule => ({
+      id: 'o',
+      accountId: 'a',
+      meterId: 'key_limit',
+      kind: 'usage-over',
+      threshold: 0.9,
+      enabled: true,
+      ...over,
+    });
+    expect(rearm([usageView(50)], {}, [rule({ enabled: false })])).toEqual([]);
+    expect(rearm([usageView(89)], {}, [rule()])).toEqual([]);
+    expect(rearm([usageView(87)], {}, [rule()])).toEqual([
+      { ruleId: 'a|key_limit|usage-over|0.9', cycleKey: 'a:key_limit:none' },
+    ]);
+    expect(rearm([usageView(0)], { thresholds: [] }, [rule()])).toHaveLength(1);
+  });
+
+  it('fires, stays fired inside hysteresis, re-arms after a drop and fires again', async () => {
+    const db = memoryDriver();
+    await migrate(db);
+    const repos = createRepos(db);
+    const sent: AlertEvent[] = [];
+    const notifier: Notifier = {
+      permission: async () => 'granted',
+      send: async (e) => void sent.push(e),
+      scheduled: async () => [],
+      cancel: async () => undefined,
+    };
+    const settings = mergeAlertSettings({ thresholds: [0.8], windowReset: false });
+    const ruleId = 'a|key_limit|usage-over|0.8';
+    const cycle = 'a:key_limit:none';
+    const runCycle = async (used: number) => {
+      const views = [usageView(used)];
+      const events = evaluateAlerts({
+        views,
+        settings,
+        overrides: [],
+        now: NOW,
+      });
+      const list = rearmableAlerts({ views, settings, overrides: [] });
+      return dispatchAlerts(events, {
+        alerts: repos.alerts,
+        notifier,
+        now: () => NOW.getTime(),
+        rearm: list,
+      });
+    };
+
+    expect(await runCycle(85)).toEqual({ sent: 1, skipped: 0 });
+    expect(sent).toHaveLength(1);
+    // still above the threshold: already fired in this cycle
+    expect(await runCycle(82)).toEqual({ sent: 0, skipped: 1 });
+    // 79% is inside the 2% hysteresis band: not re-armed
+    expect(await runCycle(79)).toEqual({ sent: 0, skipped: 0 });
+    expect(await repos.alerts.hasFired(ruleId, cycle)).toBe(true);
+    // 50% means a new key or higher cap: re-armed
+    expect(await runCycle(50)).toEqual({ sent: 0, skipped: 0 });
+    expect(await repos.alerts.hasFired(ruleId, cycle)).toBe(false);
+    // crossing 80% again fires again
+    expect(await runCycle(85)).toEqual({ sent: 1, skipped: 0 });
+    expect(sent).toHaveLength(2);
   });
 });
 
@@ -572,6 +661,19 @@ describe('dispatchAlerts', () => {
       sent: 0,
       skipped: 1,
     });
+  });
+
+  it('clears re-armed firing records before checking whether an event already fired', async () => {
+    const s = await setup();
+    expect(await dispatchAlerts([event()], s.deps)).toEqual({ sent: 1, skipped: 0 });
+    expect(await s.repos.alerts.hasFired('r|0.95', 'c1')).toBe(true);
+    expect(
+      await dispatchAlerts([event()], {
+        ...s.deps,
+        rearm: [{ ruleId: 'r|0.95', cycleKey: 'c1' }],
+      }),
+    ).toEqual({ sent: 1, skipped: 0 });
+    expect(s.sent).toHaveLength(2);
   });
 
   it('does not consume the alert while notifications are not allowed, so it fires after permission is granted', async () => {

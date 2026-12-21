@@ -41,10 +41,19 @@ async function withdrawStale(events: AlertEvent[], notifier: Notifier): Promise<
  */
 export async function dispatchAlerts(
   events: AlertEvent[],
-  deps: { alerts: AlertRepo; notifier: Notifier; now: () => number },
+  deps: {
+    alerts: AlertRepo;
+    notifier: Notifier;
+    now: () => number;
+    /** alert states to clear before checking whether events already fired */
+    rearm?: { ruleId: string; cycleKey: string }[];
+  },
 ): Promise<{ sent: number; skipped: number }> {
   let sent = 0;
   let skipped = 0;
+  for (const r of deps.rearm ?? []) {
+    await deps.alerts.clearFired(r.ruleId, r.cycleKey);
+  }
   await withdrawStale(events, deps.notifier);
   if (events.length === 0) return { sent, skipped };
   const permission = await deps.notifier.permission();

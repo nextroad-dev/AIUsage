@@ -72,12 +72,13 @@ export class AccountService {
 
   /**
    * Replace an automatic account's credential in place, keeping its id, label, order, history,
-   * prices and alert overrides. Only a supported credential replaces the stored one.
+   * prices and alert overrides. Only a supported credential replaces the stored one. Pass
+   * `clearHistory` when the new credential's upstream identity cannot be verified.
    */
   async updateCredential(
     accountId: string,
     cred: Credential,
-    opts?: { authMethod?: AuthMethod; region?: string },
+    opts?: { authMethod?: AuthMethod; region?: string; clearHistory?: boolean },
   ): Promise<void> {
     await withAccountLock(accountId, async () => {
       const account = await this.repos.accounts.get(accountId);
@@ -112,6 +113,7 @@ export class AccountService {
         await this.repos.accounts.updateAuth(accountId, account.authMethod, account.region);
         throw error;
       }
+      if (opts?.clearHistory === true) await this.repos.accounts.clearHistory(accountId);
     });
   }
 

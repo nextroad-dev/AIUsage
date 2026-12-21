@@ -156,6 +156,42 @@ describe('runRefreshCycle', () => {
     expect(s.sent).toHaveLength(1);
   });
 
+  it('re-arms a usage-over alert without a reset time after usage drops, then fires again', async () => {
+    const route = (usage: number) => ({
+      [OR_KEY]: { json: { data: { limit: 10, usage, usage_daily: 1 } } },
+      [OR_CREDITS]: { json: { data: { total_credits: 10, total_usage: 0 } } },
+    });
+    const s = await setup(route(9));
+    await s.addAuto('o', 'openrouter');
+    await s.repos.settings.setJson('alerts', { thresholds: [0.8], windowReset: false });
+    const ruleId = 'o|key_limit|usage-over|0.8';
+    const cycleKey = 'o:key_limit:none';
+
+    expect((await runRefreshCycle(s.deps, { force: true })).alertsSent).toBe(1);
+    expect(s.sent).toHaveLength(1);
+
+    s.clock.t += 5 * 60_000;
+    s.deps.fetch = fakeFetch(route(8.2)).fetch;
+    expect((await runRefreshCycle(s.deps, { force: true })).alertsSent).toBe(0);
+    expect(s.sent).toHaveLength(1);
+
+    s.clock.t += 5 * 60_000;
+    s.deps.fetch = fakeFetch(route(7.9)).fetch;
+    expect((await runRefreshCycle(s.deps, { force: true })).alertsSent).toBe(0);
+    expect(await s.repos.alerts.hasFired(ruleId, cycleKey)).toBe(true);
+    expect(s.sent).toHaveLength(1);
+
+    s.clock.t += 5 * 60_000;
+    s.deps.fetch = fakeFetch(route(5)).fetch;
+    expect((await runRefreshCycle(s.deps, { force: true })).alertsSent).toBe(0);
+    expect(await s.repos.alerts.hasFired(ruleId, cycleKey)).toBe(false);
+
+    s.clock.t += 5 * 60_000;
+    s.deps.fetch = fakeFetch(route(9)).fetch;
+    expect((await runRefreshCycle(s.deps, { force: true })).alertsSent).toBe(1);
+    expect(s.sent).toHaveLength(2);
+  });
+
   it('keeps historical manual accounts without notifications or network access', async () => {
     const s = await setup({});
     await s.repos.accounts.create({

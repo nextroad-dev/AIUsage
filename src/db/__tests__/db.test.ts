@@ -198,6 +198,57 @@ describe('accounts', () => {
     expect((await db.all('SELECT * FROM alert_state')).length).toBe(1);
     expect(await repos.accounts.get('a')).toBeNull();
   });
+
+  it('clearHistory drops usage history and alert state but keeps the account, rules and settings', async () => {
+    const { repos, db } = await setup();
+    await repos.accounts.create(acct('a', { region: 'intl' }));
+    await repos.accounts.rename('a', 'Work');
+    await repos.settings.setJson('favorite:a', true);
+    const rule = {
+      id: 'r-a',
+      accountId: 'a',
+      meterId: 'weekly',
+      kind: 'usage-over' as const,
+      threshold: 0.8,
+      enabled: true,
+    };
+    await repos.snapshots.save(snap('a', '2026-10-06T00:00:00.000Z', 10));
+    await repos.manual.set('a', 'weekly', 5, '2026-10-06T00:00:00.000Z');
+    await repos.alerts.upsertRule(rule);
+    await repos.alerts.markFired('r-a', 'c1', 100);
+    await repos.alerts.markFired('a|weekly|usage-over|0.8', 'a:weekly:none', 100);
+    await repos.alerts.markFired('codex|global-reset', 'codex:global-reset:1', 100);
+    await repos.health.recordSuccess('a', 100);
+    await repos.accounts.create(acct('b'));
+    await repos.snapshots.save(snap('b', '2026-10-06T00:00:00.000Z', 10));
+    await repos.manual.set('b', 'weekly', 5, '2026-10-06T00:00:00.000Z');
+    await repos.alerts.upsertRule({ ...rule, id: 'r-b', accountId: 'b' });
+    await repos.alerts.markFired('r-b', 'c1', 100);
+    await repos.alerts.markFired('b|weekly|usage-over|0.8', 'b:weekly:none', 100);
+
+    await repos.accounts.clearHistory('a');
+
+    expect(await repos.accounts.get('a')).toMatchObject({
+      id: 'a',
+      label: 'Work',
+      region: 'intl',
+      sortOrder: 0,
+    });
+    expect(await repos.settings.getJson('favorite:a', false)).toBe(true);
+    expect(await repos.alerts.rules('a')).toEqual([rule]);
+    expect(await repos.health.get('a')).toMatchObject({ statusType: 'ok', lastSuccessAt: 100 });
+    expect(await repos.snapshots.latest('a', 'openrouter')).toBeNull();
+    expect(await repos.manual.get('a')).toEqual({});
+    expect(await repos.alerts.hasFired('r-a', 'c1')).toBe(false);
+    expect(await repos.alerts.hasFired('a|weekly|usage-over|0.8', 'a:weekly:none')).toBe(false);
+    expect(await db.all('SELECT * FROM meter_samples WHERE account_id = ?', ['a'])).toEqual([]);
+    // global reset and another account's history/alert state stay untouched
+    expect(await repos.alerts.hasFired('codex|global-reset', 'codex:global-reset:1')).toBe(true);
+    expect(await repos.snapshots.latest('b', 'openrouter')).not.toBeNull();
+    expect(await repos.manual.get('b')).toHaveProperty('weekly');
+    expect(await repos.alerts.hasFired('r-b', 'c1')).toBe(true);
+    expect(await repos.alerts.hasFired('b|weekly|usage-over|0.8', 'b:weekly:none')).toBe(true);
+  });
 });
 
 describe('snapshots', () => {
@@ -312,6 +363,17 @@ describe('manual state, alerts, settings', () => {
     expect(await repos.alerts.markFired('r', 'cycle-2', 300)).toBe(true);
     expect(await repos.alerts.pruneState(250)).toBe(1);
     expect(await repos.alerts.hasFired('r', 'cycle-1')).toBe(false);
+  });
+
+  it('clears only the requested firing record', async () => {
+    const { repos } = await setup();
+    await repos.alerts.markFired('r1', 'c1', 100);
+    await repos.alerts.markFired('r1', 'c2', 100);
+    await repos.alerts.markFired('r2', 'c1', 100);
+    await repos.alerts.clearFired('r1', 'c1');
+    expect(await repos.alerts.hasFired('r1', 'c1')).toBe(false);
+    expect(await repos.alerts.hasFired('r1', 'c2')).toBe(true);
+    expect(await repos.alerts.hasFired('r2', 'c1')).toBe(true);
   });
 
   it('rules upsert, list and delete with their state', async () => {
