@@ -1,5 +1,5 @@
 import { specToPlugin, type HttpProviderSpec } from '@/core/spec-engine';
-import type { ProviderPlugin } from '@/core/types';
+import type { ProviderPlugin, UsageSnapshot } from '@/core/types';
 import { refreshCodexCredential } from '@/providers/codex/auth';
 
 /**
@@ -57,10 +57,17 @@ export function codexPlugin(): ProviderPlugin {
     // the usage endpoint has no subscription dates; the sign-in identity claims do
     async fetchUsage(accountId, cred, ctx) {
       const snapshot = await base.fetchUsage(accountId, cred, ctx);
+      // A credits-only response has no quota windows: treat it as unsupported so refresh keeps
+      // the last confirmed windows and timestamp instead of wiping the account's usage.
+      const hasPrimaryWindow = snapshot.meters.some((m) => m.id === 'session' || m.id === 'weekly');
+      const resolved: UsageSnapshot =
+        snapshot.status.type === 'ok' && snapshot.meters.length > 0 && !hasPrimaryWindow
+          ? { ...snapshot, meters: [], status: { type: 'unsupported' } }
+          : snapshot;
       const until = cred.type === 'oauth' ? cred.subscriptionUntil : undefined;
-      return until && !snapshot.renewsAt
-        ? { ...snapshot, renewsAt: new Date(until).toISOString() }
-        : snapshot;
+      return until && !resolved.renewsAt
+        ? { ...resolved, renewsAt: new Date(until).toISOString() }
+        : resolved;
     },
     refresh: (cred, ctx) =>
       refreshCodexCredential(cred, { fetch: ctx.fetch, now: () => ctx.now().getTime() }),

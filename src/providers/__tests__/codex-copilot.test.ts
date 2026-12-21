@@ -273,6 +273,47 @@ describe('Codex usage', () => {
     expect(s.meters.map((m) => m.id)).toEqual(['weekly']);
   });
 
+  it('treats a credits-only response as unsupported so last confirmed windows are kept', async () => {
+    const f = fakeFetch({
+      [URL]: { json: { plan_type: 'plus', credits: { balance: '42' } } },
+    });
+    const s = await codexPlugin().fetchUsage('a', cred, ctxWith(f.fetch));
+    expect(s.status).toEqual({ type: 'unsupported' });
+    expect(s.meters).toEqual([]);
+  });
+
+  it('returns ok for a full session, weekly and credits response', async () => {
+    const f = fakeFetch({
+      [URL]: {
+        json: {
+          rate_limit: {
+            primary_window: { used_percent: 34 },
+            secondary_window: { used_percent: 12.5 },
+          },
+          credits: { balance: '42' },
+        },
+      },
+    });
+    const s = await codexPlugin().fetchUsage('a', cred, ctxWith(f.fetch));
+    expect(s.status).toEqual({ type: 'ok' });
+    expect(s.meters.map((m) => m.id)).toEqual(['session', 'weekly', 'credits']);
+  });
+
+  it('returns ok when the plan exposes only one of the two quota windows', async () => {
+    const cases = [
+      ['primary_window', 'session'],
+      ['secondary_window', 'weekly'],
+    ] as const;
+    for (const [field, id] of cases) {
+      const f = fakeFetch({
+        [URL]: { json: { rate_limit: { [field]: { used_percent: 25 } } } },
+      });
+      const s = await codexPlugin().fetchUsage('a', cred, ctxWith(f.fetch));
+      expect(s.status).toEqual({ type: 'ok' });
+      expect(s.meters.map((m) => m.id)).toEqual([id]);
+    }
+  });
+
   it('the plugin refreshes through the Codex token endpoint', async () => {
     const f = fakeFetch({
       [`${ISS}/oauth/token`]: { json: { access_token: jwt({ exp: exp(60) }), refresh_token: 'n' } },
