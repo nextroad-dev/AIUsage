@@ -63,7 +63,7 @@ jobs:
       - name: Generate the native project
         run: npx expo prebuild --platform android --clean
 
-      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
 
       # the template signs this with its debug key; `sign` replaces that signature
       - name: Build the release APK
