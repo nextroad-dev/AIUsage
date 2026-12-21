@@ -63,10 +63,12 @@ it('feeds every demo account through the real provider parsing', async () => {
 });
 
 it('answers Codex Reset with odds the app accepts and leaves real accounts on the network', async () => {
-  const res = net('https://codex-reset.com/api/forecast');
+  const res = net('https://codex.lunarwerx.com/api/v1/forecast');
   await jest.runAllTimersAsync();
   const forecast = forecastSchema.parse(await (await res).json());
-  expect(forecast.probabilities).toEqual({ rounded_24h: 22, rounded_48h: 41 });
+  expect(forecast.nearTerm).toEqual({ hours: 6, probability: 0.02 });
+  expect(forecast.next24Hours).toEqual({ probability: 0.22 });
+  expect(forecast.lastResetAt).toBeDefined();
 
   await net('https://chatgpt.com/backend-api/wham/usage', {
     headers: { Authorization: 'Bearer real-token' },

@@ -79,3 +79,25 @@ export async function dispatchAlerts(
   }
   return { sent, skipped };
 }
+
+/**
+ * Sends one immediate alert without withdrawing scheduled window-reset notices. Used by monitors
+ * that run outside the account/meter alert cycle, such as the Codex global reset.
+ */
+export async function dispatchOneOffAlert(
+  event: AlertEvent,
+  deps: { alerts: AlertRepo; notifier: Notifier; now: () => number },
+): Promise<{ sent: number; skipped: number }> {
+  if (await deps.alerts.hasFired(event.ruleId, event.cycleKey)) return { sent: 0, skipped: 1 };
+  if ((await deps.notifier.permission()) !== 'granted') return { sent: 0, skipped: 0 };
+  try {
+    await deps.notifier.send(event);
+  } catch {
+    return { sent: 0, skipped: 0 }; // retried on the next cycle
+  }
+  await deps.alerts.markFired(event.ruleId, event.cycleKey, deps.now());
+  for (const lower of event.alsoMarkFired ?? []) {
+    await deps.alerts.markFired(lower.ruleId, lower.cycleKey, deps.now());
+  }
+  return { sent: 1, skipped: 0 };
+}

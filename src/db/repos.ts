@@ -332,8 +332,7 @@ export class SnapshotRepo {
     nowMs = Date.now(),
   ): Promise<Record<string, { at: number; value: number }[]>> {
     const targets = meters.filter(
-      (m) =>
-        m.kind.type === 'balance' || (m.kind.type === 'amount' && m.kind.limit === undefined),
+      (m) => m.kind.type === 'balance' || (m.kind.type === 'amount' && m.kind.limit === undefined),
     );
     if (targets.length === 0) return {};
     const rows = await this.db.all<SampleRow & { fetched_at: number }>(
@@ -348,10 +347,7 @@ export class SnapshotRepo {
       const model = m.scope.type === 'model' ? m.scope.name : null;
       out[key] = rows
         .filter(
-          (r) =>
-            r.meter_id === m.id &&
-            (r.scope_model ?? null) === model &&
-            r.kind === m.kind.type,
+          (r) => r.meter_id === m.id && (r.scope_model ?? null) === model && r.kind === m.kind.type,
         )
         .map((r) => ({ at: r.fetched_at, value: r.value }));
     }
@@ -428,7 +424,8 @@ export type AlertKind =
   | 'early-reset'
   | 'balance-low'
   | 'spend-over'
-  | 'pace-exhaust';
+  | 'pace-exhaust'
+  | 'global-reset';
 
 export interface AlertRule {
   id: string;

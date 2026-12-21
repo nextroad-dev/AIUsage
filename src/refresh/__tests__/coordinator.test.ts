@@ -73,7 +73,7 @@ describe('runRefreshCycle', () => {
         },
       },
       [POE]: { json: { current_point_balance: 100 } },
-      [`${SOURCE}api/forecast`]: { status: 401 },
+      [`${SOURCE}api/v1/forecast`]: { status: 401 },
     });
     // Match the production Expo driver's serialized transactions; the basic memory fake
     // rejects overlapping transactions from two otherwise successful provider refreshes.
@@ -107,7 +107,9 @@ describe('runRefreshCycle', () => {
     });
     await service.setEnabled(true);
     const publicWork = service.refresh();
-    s.deps.refreshPublicData = () => publicWork;
+    s.deps.refreshPublicData = async () => {
+      await publicWork;
+    };
     const result = await runRefreshCycle(s.deps, { force: true });
     await publicWork;
     expect(result.outcomes.c.type).toBe('ok');

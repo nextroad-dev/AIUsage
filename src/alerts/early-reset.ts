@@ -1,4 +1,6 @@
 import type { AlertEvent } from '@/alerts/evaluate';
+import { formatAgo } from '@/core/format';
+import { recentGlobalReset, type Forecast } from '@/data/codex-reset/models';
 import type { AccountView } from '@/data/summary';
 import { t } from '@/i18n';
 
@@ -71,5 +73,31 @@ export function detectEarlyResets(
       },
     ],
     next,
+  };
+}
+
+/** One local notice per confirmed global reset within the last 24 hours. */
+export function evaluateGlobalResetAlert(input: {
+  forecast: Forecast | null | undefined;
+  codexAccountId: string | undefined;
+  now: Date;
+  enabled: boolean;
+}): AlertEvent | undefined {
+  const { forecast, codexAccountId, now, enabled } = input;
+  if (!enabled || !codexAccountId) return undefined;
+  const recent = recentGlobalReset(forecast, now.getTime());
+  if (!recent) return undefined;
+  return {
+    ruleId: 'codex|global-reset',
+    cycleKey: `codex:global-reset:${recent.iso}`,
+    kind: 'global-reset',
+    accountId: codexAccountId,
+    title: t('Codex global reset occurred'),
+    body: t(
+      'A global reset happened {ago}. Refresh to check your quota. (Source: codex.lunarwerx.com)',
+      {
+        ago: formatAgo(recent.at, now.getTime(), t),
+      },
+    ),
   };
 }

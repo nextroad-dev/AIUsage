@@ -1,10 +1,8 @@
 {
-  "probabilities": {
-    "rounded_24h": 15,
-    "rounded_48h": 28
-  },
-  "confidence": "low",
-  "last_reset_at": "2026-10-07T03:35:09.000Z",
-  "updated_at": "2026-10-08T15:17:24.537Z",
-  "official_signal": null
+  "apiVersion": "1",
+  "generatedAt": "2026-12-21T14:55:31.671Z",
+  "refreshIntervalSeconds": 300,
+  "lastResetAt": "2026-12-19T21:52:32.000Z",
+  "nearTerm": { "hours": 6, "probability": 0.021 },
+  "next24Hours": { "probability": 0.217 }
 }

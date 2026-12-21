@@ -1,6 +1,6 @@
 import { QueryClient } from '@tanstack/react-query';
 
-import { forecastSchema } from '../models';
+import { forecastSchema, recentGlobalReset, toPercent } from '../models';
 import {
   CACHE_MS,
   CONSENT_KEY,
@@ -14,8 +14,8 @@ import {
 import { fakeFetch } from '@/test-utils/fetch';
 import forecast from './fixtures/forecast.json';
 
-const NOW = Date.parse(forecast.updated_at);
-const FORECAST = `${SOURCE}api/forecast`;
+const NOW = Date.parse(forecast.generatedAt);
+const FORECAST = `${SOURCE}api/v1/forecast`;
 
 function setup(routes: Parameters<typeof fakeFetch>[0]) {
   const values = new Map<string, unknown>([
@@ -41,28 +41,70 @@ function setup(routes: Parameters<typeof fakeFetch>[0]) {
   return { deps, service: new CodexResetService(deps), clock, f, values };
 }
 
-describe('Codex Reset public contract (real responses captured 2026-10-08)', () => {
-  it('parses the real response and uses percent, not a fractional probability', () => {
+describe('Codex Reset public contract (live response captured 2026-12-21)', () => {
+  it('parses the real response into clean fractional fields and drops everything else', () => {
     expect(forecastSchema.parse(forecast)).toEqual({
-      probabilities: { rounded_24h: 15, rounded_48h: 28 },
-      updated_at: forecast.updated_at,
+      generatedAt: forecast.generatedAt,
+      lastResetAt: forecast.lastResetAt,
+      nearTerm: { hours: 6, probability: 0.021 },
+      next24Hours: { probability: 0.217 },
     });
+    // parsing cached normalized data is idempotent
+    expect(forecastSchema.parse(forecastSchema.parse(forecast))).toEqual(
+      forecastSchema.parse(forecast),
+    );
   });
 
-  it('degrades missing/invalid probabilities and timestamps safely and keeps nothing else', () => {
+  it('converts fractions to rounded integer percentages safely', () => {
+    expect([0, 0.021, 0.217, 0.999, 1].map(toPercent)).toEqual([0, 2, 22, 100, 100]);
+    expect([null, undefined, NaN, -0.1, 1.5, Infinity].map(toPercent)).toEqual([
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+    ]);
+  });
+
+  it('treats a global reset as recent for 24 hours and rejects future or invalid times', () => {
+    const at = Date.parse(forecast.lastResetAt);
+    const f = (lastResetAt: string | null) => ({ ...forecastSchema.parse(forecast), lastResetAt });
+    expect(recentGlobalReset(f(forecast.lastResetAt), at + 24 * 60 * 60_000)).toEqual({
+      at,
+      iso: forecast.lastResetAt,
+    });
+    expect(recentGlobalReset(f(forecast.lastResetAt), at + 24 * 60 * 60_000 + 1)).toBeUndefined();
+    expect(recentGlobalReset(f(forecast.lastResetAt), at - 60_000)).toBeDefined();
+    expect(recentGlobalReset(f(forecast.lastResetAt), at - 60_001)).toBeUndefined();
+    expect(recentGlobalReset(f(null), at)).toBeUndefined();
+    expect(recentGlobalReset(f('invalid'), at)).toBeUndefined();
+    expect(recentGlobalReset(null, at)).toBeUndefined();
+  });
+
+  it('degrades missing/invalid fields safely and keeps nothing else', () => {
     expect(
       forecastSchema.parse({
-        probabilities: { rounded_24h: 101, rounded_48h: '28' },
-        updated_at: 'invalid',
-        last_reset_at: '2026-02-30T00:00:00Z',
-        confidence: 'new-value',
+        generatedAt: 'invalid',
+        lastResetAt: '2026-02-30T00:00:00Z',
+        nearTerm: { hours: 0, probability: 1.2 },
+        next24Hours: { probability: '0.217' },
+        apiVersion: '1',
+        refreshIntervalSeconds: 300,
       }),
     ).toEqual({
-      probabilities: { rounded_24h: null, rounded_48h: null },
-      updated_at: null,
+      generatedAt: null,
+      lastResetAt: null,
+      nearTerm: { hours: null, probability: null },
+      next24Hours: { probability: null },
     });
-    expect(forecastSchema.parse({ probabilities: {} }).probabilities.rounded_24h).toBeUndefined();
-    expect(forecastSchema.safeParse({ probabilities: null }).success).toBe(false);
+    expect(forecastSchema.parse({})).toEqual({
+      generatedAt: null,
+      lastResetAt: null,
+      nearTerm: null,
+      next24Hours: null,
+    });
+    expect(forecastSchema.safeParse({ nearTerm: null }).success).toBe(true);
     expect(forecastSchema.safeParse('<html>').success).toBe(false);
   });
 });
@@ -177,7 +219,7 @@ describe('Codex Reset cache and network isolation', () => {
     expect(signal?.aborted).toBe(true);
     finish(new Response(JSON.stringify(forecast)));
     expect((await work).data).toBeUndefined();
-    expect(s.values.get('codex-reset:v1:forecast')).not.toHaveProperty('data');
+    expect(s.values.get('codex-reset:v2:forecast')).not.toHaveProperty('data');
   });
 
   it('deduplicates simultaneous loads and manual/TanStack/background requests for 5 minutes', async () => {
@@ -192,7 +234,8 @@ describe('Codex Reset cache and network isolation', () => {
     };
     await client.fetchQuery(options);
     await client.fetchQuery(options);
-    await s.service.refresh();
+    const refreshed = await s.service.refresh();
+    expect(refreshed.data?.next24Hours?.probability).toBe(0.217);
     // the forecast is the only public endpoint requested
     expect(s.f.calls.map((c) => c.url)).toEqual([FORECAST]);
     s.clock.now += CACHE_MS;
@@ -284,7 +327,7 @@ describe('Codex Reset cache and network isolation', () => {
     expect(failed.data).toEqual(good.data);
     expect(failed.fetchedAt).toBe(good.fetchedAt);
     expect(failed.error).toBe('unavailable');
-    expect(isDataStale(failed, forecast.updated_at, s.clock.now)).toBe(true);
+    expect(isDataStale(failed, forecast.generatedAt, s.clock.now)).toBe(true);
   });
 
   it('rejects incompatible responses but keeps previous good data and retries with backoff', async () => {
@@ -310,15 +353,15 @@ describe('Codex Reset cache and network isolation', () => {
       retryAt: NOW + CACHE_MS,
       failures: 0,
     };
-    expect(isDataStale(entry, forecast.updated_at, NOW)).toBe(false);
-    expect(isDataStale(entry, forecast.updated_at, NOW + STALE_MS)).toBe(true);
+    expect(isDataStale(entry, forecast.generatedAt, NOW)).toBe(false);
+    expect(isDataStale(entry, forecast.generatedAt, NOW + STALE_MS)).toBe(true);
     expect(isDataStale(entry, null, NOW)).toBe(true);
     expect(isDataStale(entry, new Date(NOW + 120_000).toISOString(), NOW)).toBe(true);
-    expect(isDataStale(entry, forecast.updated_at, NOW, true)).toBe(true);
+    expect(isDataStale(entry, forecast.generatedAt, NOW, true)).toBe(true);
     expect(
       isDataStale(
         { ...entry, publishedExpiresAt: new Date(NOW).toISOString() },
-        forecast.updated_at,
+        forecast.generatedAt,
         NOW,
       ),
     ).toBe(true);
@@ -329,13 +372,13 @@ describe('Codex Reset cache and network isolation', () => {
       [FORECAST]: {
         json: forecast,
         headers: {
-          'x-published-checked-at': forecast.updated_at,
+          'x-published-checked-at': forecast.generatedAt,
           'x-published-expires-at': new Date(NOW + 180_000).toISOString(),
         },
       },
     });
     expect(await s.service.load('forecast')).toMatchObject({
-      publishedCheckedAt: forecast.updated_at,
+      publishedCheckedAt: forecast.generatedAt,
     });
     const unauthorized = setup({ [FORECAST]: { status: 401 } });
     expect((await unauthorized.service.load('forecast')).error).toBe('unavailable');

@@ -1,4 +1,4 @@
-import { dispatchAlerts, type Notifier } from '@/alerts/dispatch';
+import { dispatchAlerts, dispatchOneOffAlert, type Notifier } from '@/alerts/dispatch';
 import {
   applySpendCap,
   balanceLowRuleFor,
@@ -409,9 +409,9 @@ describe('pace-exhaust rule', () => {
       threshold: 1,
       enabled: false,
     };
-    expect(
-      run([v], { paceExhaust: true }, [off]).filter((e) => e.kind === 'pace-exhaust'),
-    ).toEqual([]);
+    expect(run([v], { paceExhaust: true }, [off]).filter((e) => e.kind === 'pace-exhaust')).toEqual(
+      [],
+    );
     expect(run([withForecast(undefined)], { paceExhaust: true })).toEqual([]);
     expect(run([withForecast(NOW.getTime() - 1)], { paceExhaust: true })).toEqual([]);
     expect(run([withForecast(Number.NaN)], { paceExhaust: true })).toEqual([]);
@@ -493,9 +493,7 @@ describe('paused accounts and manual renewals', () => {
     const [e] = run([manual]).filter((x) => x.kind === 'renewal-soon');
     expect(e.cycleKey).toBe(`a:renew:${Date.parse(inHours(48))}`);
     expect(e.body).toBe('GLM (Work): ends or renews in 2 days.');
-    expect(
-      run([{ ...manual, paused: true }]).filter((x) => x.kind === 'renewal-soon'),
-    ).toEqual([]);
+    expect(run([{ ...manual, paused: true }]).filter((x) => x.kind === 'renewal-soon')).toEqual([]);
   });
 });
 
@@ -625,5 +623,45 @@ describe('dispatchAlerts', () => {
     const spy = jest.spyOn(s.deps.notifier, 'permission');
     expect(await dispatchAlerts([], s.deps)).toEqual({ sent: 0, skipped: 0 });
     expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('dispatchOneOffAlert deduplicates via alert_state and leaves scheduled window-reset notices alone', async () => {
+    const s = await setup();
+    const timed = event({
+      kind: 'window-reset',
+      ruleId: 'a|session|window-reset',
+      cycleKey: 'c-window',
+      at: NOW.getTime() + 60_000,
+    });
+    await dispatchAlerts([timed], s.deps);
+    expect([...s.pending]).toEqual(['a|session|window-reset']);
+
+    const oneOff = event({
+      kind: 'global-reset',
+      ruleId: 'codex|global-reset',
+      cycleKey: 'codex:global-reset:2026-10-06T09:00:00.000Z',
+      title: 'Codex global reset occurred',
+      body: 'A global reset happened 3h ago. Refresh to check your quota. (Source: codex.lunarwerx.com)',
+    });
+    expect(await dispatchOneOffAlert(oneOff, s.deps)).toEqual({ sent: 1, skipped: 0 });
+    expect([...s.pending]).toEqual(['a|session|window-reset']);
+    expect(await s.repos.alerts.hasFired(oneOff.ruleId, oneOff.cycleKey)).toBe(true);
+    expect(await dispatchOneOffAlert(oneOff, s.deps)).toEqual({ sent: 0, skipped: 1 });
+    expect(s.sent.filter((e) => e.ruleId === oneOff.ruleId)).toHaveLength(1);
+  });
+
+  it('dispatchOneOffAlert waits for permission and OS acceptance before recording a firing', async () => {
+    const denied = await setup('denied');
+    const oneOff = event({
+      kind: 'global-reset',
+      ruleId: 'codex|global-reset',
+      cycleKey: 'reset-1',
+    });
+    expect(await dispatchOneOffAlert(oneOff, denied.deps)).toEqual({ sent: 0, skipped: 0 });
+    expect(await denied.repos.alerts.hasFired(oneOff.ruleId, oneOff.cycleKey)).toBe(false);
+
+    const failed = await setup('granted', true);
+    expect(await dispatchOneOffAlert(oneOff, failed.deps)).toEqual({ sent: 0, skipped: 0 });
+    expect(await failed.repos.alerts.hasFired(oneOff.ruleId, oneOff.cycleKey)).toBe(false);
   });
 });

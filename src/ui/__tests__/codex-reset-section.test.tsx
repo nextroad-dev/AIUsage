@@ -14,7 +14,8 @@ jest.mock('@/data/codex-reset/hooks', () => ({ useCodexResetForecast: jest.fn() 
 jest.mock('@/data/codex-reset/preferences', () => ({ useCodexResetPreference: jest.fn() }));
 const usePreference = useCodexResetPreference as jest.Mock;
 const useForecast = useCodexResetForecast as jest.Mock;
-const NOW = new Date(forecast.updated_at);
+const NOW = new Date(forecast.generatedAt);
+const hoursAgo = (h: number) => new Date(NOW.getTime() - h * 3_600_000).toISOString();
 const query = (data: unknown, extra: object = {}) => ({
   data: {
     data: forecastSchema.parse(data),
@@ -42,37 +43,52 @@ afterEach(() => {
   jest.restoreAllMocks();
 });
 
-it('shows only the 24- and 48-hour reset chances, each with its band, and one source credit', async () => {
+it('shows only the 6- and 24-hour reset chances, each with its band, and one source credit', async () => {
   const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
   await render(<CodexResetSection now={NOW} />);
   expect(screen.getByText('Reset chance')).toBeTruthy();
-  expect(screen.getByLabelText('Next 24 hours: 15%, Possible')).toBeTruthy();
-  expect(screen.getByLabelText('Next 48 hours: 28%, Possible')).toBeTruthy();
+  expect(screen.getByLabelText('Next 6 hours: 2%, Low')).toBeTruthy();
+  expect(screen.getByLabelText('Next 24 hours: 22%, Possible')).toBeTruthy();
+  expect(screen.queryByText(/Global reset occurred/)).toBeNull();
   expect(screen.queryByText(/A global reset does not guarantee your personal quota/)).toBeNull();
   expect(screen.getByText('Turn off reset chance')).toBeTruthy();
   expect(screen.queryByText(/confidence/i)).toBeNull();
-  await fireEvent.press(screen.getByRole('link', { name: 'Data: codex-reset.com' }));
-  expect(open).toHaveBeenCalledWith('https://codex-reset.com/');
+  await fireEvent.press(screen.getByRole('link', { name: 'Data: codex.lunarwerx.com' }));
+  expect(open).toHaveBeenCalledWith('https://codex.lunarwerx.com/');
 });
 
 it('shows Chinese copy and the local source time', async () => {
   setLocale('zh');
   await render(<CodexResetSection now={NOW} />);
   expect(screen.getByText('重置概率')).toBeTruthy();
+  expect(screen.getByText('未来 6 小时')).toBeTruthy();
   expect(screen.getByText('未来 24 小时')).toBeTruthy();
-  expect(screen.getByText('15%')).toBeTruthy();
-  expect(screen.getAllByText('有可能')).toHaveLength(2);
+  expect(screen.getByText('2%')).toBeTruthy();
+  expect(screen.getByText('22%')).toBeTruthy();
+  expect(screen.getByText('较低')).toBeTruthy();
+  expect(screen.getByText('有可能')).toBeTruthy();
   expect(
     screen.getByText(
       createTranslator('zh')('Source updated {time}', {
-        time: localEventTime(forecast.updated_at, 'zh', NOW),
+        time: localEventTime(forecast.generatedAt, 'zh', NOW),
       }),
     ),
   ).toBeTruthy();
 });
 
+it('shows a green global reset notice within 24 hours and hides it after', async () => {
+  useForecast.mockReturnValue(query({ ...forecast, lastResetAt: hoursAgo(3) }));
+  const view = await render(<CodexResetSection now={NOW} />);
+  expect(screen.getByText('Global reset occurred 3h ago')).toBeTruthy();
+  await view.unmount();
+
+  useForecast.mockReturnValue(query({ ...forecast, lastResetAt: hoursAgo(25) }));
+  await render(<CodexResetSection now={NOW} />);
+  expect(screen.queryByText(/Global reset occurred/)).toBeNull();
+});
+
 it('degrades missing probabilities and warns on old cached data without claiming an outage', async () => {
-  useForecast.mockReturnValue(query({ probabilities: {} }, { error: 'unavailable' }));
+  useForecast.mockReturnValue(query({}, { error: 'unavailable' }));
   await render(<CodexResetSection now={new Date(NOW.getTime() + 3_600_000)} />);
   expect(screen.getAllByText('Unknown')).toHaveLength(2);
   expect(screen.getByText('Outdated data — showing the last available copy.')).toBeTruthy();
@@ -95,12 +111,13 @@ it.each(['en', 'zh'] as const)(
     const alert = jest.spyOn(Alert, 'alert');
     await render(<CodexResetSection now={NOW} />);
     expect(useForecast).not.toHaveBeenCalled();
-    expect(screen.queryByText('15%')).toBeNull();
+    expect(screen.queryByText('2%')).toBeNull();
     expect(screen.queryByText(/See how likely OpenAI/)).toBeNull();
     await fireEvent.press(screen.getByText(locale === 'zh' ? '开启' : 'Turn on'));
     const [, message, buttons] = alert.mock.calls[0];
-    expect(message).toContain('codex-reset.com');
+    expect(message).toContain('codex.lunarwerx.com');
     expect(message).toContain('OpenAI');
+    expect(message).toMatch(locale === 'zh' ? /6 小时和 24 小时/ : /6-hour and 24-hour/);
     expect(message).toMatch(locale === 'zh' ? /不会发送/ : /never sent/);
     expect(message).toMatch(locale === 'zh' ? /API Key/ : /API keys/);
     expect(save).not.toHaveBeenCalled();
@@ -127,7 +144,7 @@ it('disables immediately without another consent dialog and reports persistence 
 });
 
 it('formats invalid time safely and relies on the device timezone in both locales', () => {
-  const value = '2026-10-07T03:35:09.000Z';
+  const value = '2026-12-21T14:55:31.671Z';
   for (const [locale, tag] of [
     ['en', 'en-US'],
     ['zh', 'zh-CN'],
@@ -182,9 +199,24 @@ it('bands probabilities into words', () => {
 describe('ResetChanceLine (usage page)', () => {
   it('shows both odds on one plain line after opt-in', async () => {
     await render(<ResetChanceLine now={NOW} />);
-    expect(screen.getByLabelText('24H reset chance, 15%, Possible')).toBeTruthy();
-    expect(screen.getByLabelText('48H reset chance, 28%, Possible')).toBeTruthy();
+    expect(screen.getByLabelText('6H reset chance, 2%, Low')).toBeTruthy();
+    expect(screen.getByLabelText('24H reset chance, 22%, Possible')).toBeTruthy();
     expect(screen.queryByText('Outdated data')).toBeNull();
+    expect(screen.queryByText(/Global reset occurred/)).toBeNull();
+  });
+
+  it('shows the recent global reset notice above the rows within 24 hours', async () => {
+    useForecast.mockReturnValue(query({ ...forecast, lastResetAt: hoursAgo(3) }));
+    await render(<ResetChanceLine now={NOW} />);
+    expect(screen.getByText('Global reset occurred 3h ago')).toBeTruthy();
+    expect(screen.getByLabelText('6H reset chance, 2%, Low')).toBeTruthy();
+    expect(screen.getByLabelText('24H reset chance, 22%, Possible')).toBeTruthy();
+  });
+
+  it('hides the global reset notice once it is older than 24 hours', async () => {
+    useForecast.mockReturnValue(query({ ...forecast, lastResetAt: hoursAgo(25) }));
+    await render(<ResetChanceLine now={NOW} />);
+    expect(screen.queryByText(/Global reset occurred/)).toBeNull();
   });
 
   it('renders nothing before opt-in or without cached odds', async () => {

@@ -29,7 +29,7 @@ it('shares real query hooks across components/remount/manual/background loads an
     ],
   ]);
   const f = fakeFetch({
-    [`${SOURCE}api/forecast`]: { json: forecast },
+    [`${SOURCE}api/v1/forecast`]: { json: forecast },
   });
   const service = new CodexResetService({
     store: {
@@ -61,7 +61,7 @@ it('shares real query hooks across components/remount/manual/background loads an
       { wrapper },
     );
     await waitFor(() =>
-      expect(first.result.current.query.data?.data?.probabilities.rounded_24h).toBe(15),
+      expect(first.result.current.query.data?.data?.next24Hours?.probability).toBe(0.217),
     );
     expect(f.calls).toHaveLength(1);
     await act(async () => {
@@ -71,7 +71,7 @@ it('shares real query hooks across components/remount/manual/background loads an
     expect(f.calls).toHaveLength(1);
     await first.unmount();
     const second = await renderHook(() => useCodexResetForecast(), { wrapper });
-    expect(second.result.current.data?.data?.probabilities.rounded_24h).toBe(15);
+    expect(second.result.current.data?.data?.next24Hours?.probability).toBe(0.217);
     expect(f.calls).toHaveLength(1);
     await act(async () => change('background'));
     jest.useFakeTimers();
@@ -92,7 +92,7 @@ it('keeps mount/manual/background off by default and shares revocation across ac
   const listener = jest.spyOn(AppState, 'addEventListener').mockReturnValue({ remove: jest.fn() });
   const values = new Map<string, unknown>();
   const f = fakeFetch({
-    [`${SOURCE}api/forecast`]: { json: forecast },
+    [`${SOURCE}api/v1/forecast`]: { json: forecast },
   });
   const service = new CodexResetService({
     store: {

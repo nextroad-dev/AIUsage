@@ -4,15 +4,15 @@ import { backoffMs } from '@/core/backoff';
 import { HttpError, RateLimitedError, TimeoutError } from '@/core/errors';
 import { requestJson } from '@/core/http';
 import type { SettingsRepo } from '@/db/repos';
-import { schemas, type Endpoint, type Payloads } from './models';
+import { schemas, type Endpoint, type Forecast, type Payloads } from './models';
 
-export const SOURCE = 'https://codex-reset.com/';
+export const SOURCE = 'https://codex.lunarwerx.com/';
 export const USER_AGENT = 'AIUsage/1.0 (+https://github.com/nextroad-dev/AIUsage)';
 export const CACHE_MS = 5 * 60_000;
 export const STALE_MS = 15 * 60_000;
 export const TIMEOUT_MS = 8_000;
-const PREFIX = 'codex-reset:v1:';
-export const CONSENT_KEY = 'codex-reset:consent:v1';
+const PREFIX = 'codex-reset:v2:';
+export const CONSENT_KEY = 'codex-reset:consent:v2';
 const consentSchema = z.object({
   version: z.literal(1),
   source: z.literal(SOURCE),
@@ -20,7 +20,7 @@ const consentSchema = z.object({
   acceptedAt: z.number().finite().nonnegative().optional(),
 });
 const paths: Record<Endpoint, string> = {
-  forecast: 'forecast',
+  forecast: 'v1/forecast',
 };
 
 export type DataError = 'rate-limited' | 'timeout' | 'invalid' | 'unavailable';
@@ -195,29 +195,26 @@ export class CodexResetService {
     let checked: string | undefined;
     let expires: string | undefined;
     try {
-      const result = await requestJson(
-        `${SOURCE}api/${paths[endpoint]}`,
-        {
-          timeoutMs: TIMEOUT_MS,
-          headers: { 'User-Agent': USER_AGENT },
-          fetch: async (...args) => {
-            const [url, init] = args;
-            const abort = () => controller.abort();
-            init?.signal?.addEventListener('abort', abort);
-            unlinkTimeout = () => init?.signal?.removeEventListener('abort', abort);
-            if (init?.signal?.aborted) controller.abort();
-            const res = await this.deps.fetch(url, { ...init, signal: controller.signal });
-            const time = z.iso.datetime({ offset: true });
-            const c = time.safeParse(res.headers.get('x-published-checked-at'));
-            const e = time.safeParse(res.headers.get('x-published-expires-at'));
-            checked = c.success ? c.data : undefined;
-            expires = e.success ? e.data : undefined;
-            // Public-site authorization failure must never enter the credential error path.
-            if (res.status === 401) throw new HttpError(401);
-            return res;
-          },
+      const result = await requestJson(`${SOURCE}api/${paths[endpoint]}`, {
+        timeoutMs: TIMEOUT_MS,
+        headers: { 'User-Agent': USER_AGENT },
+        fetch: async (...args) => {
+          const [url, init] = args;
+          const abort = () => controller.abort();
+          init?.signal?.addEventListener('abort', abort);
+          unlinkTimeout = () => init?.signal?.removeEventListener('abort', abort);
+          if (init?.signal?.aborted) controller.abort();
+          const res = await this.deps.fetch(url, { ...init, signal: controller.signal });
+          const time = z.iso.datetime({ offset: true });
+          const c = time.safeParse(res.headers.get('x-published-checked-at'));
+          const e = time.safeParse(res.headers.get('x-published-expires-at'));
+          checked = c.success ? c.data : undefined;
+          expires = e.success ? e.data : undefined;
+          // Public-site authorization failure must never enter the credential error path.
+          if (res.status === 401) throw new HttpError(401);
+          return res;
         },
-      );
+      });
       if (!this.enabled || generation !== this.generation) return { retryAt: 0, failures: 0 };
       const data = schema.safeParse(result.json);
       if (!data.success) throw new InvalidDataError();
@@ -271,8 +268,8 @@ export class CodexResetService {
     return next;
   }
 
-  async refresh(): Promise<void> {
-    await this.load('forecast');
+  async refresh(): Promise<CachedData<Forecast>> {
+    return this.load('forecast');
   }
 }
 

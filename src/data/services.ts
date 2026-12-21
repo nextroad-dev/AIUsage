@@ -4,6 +4,9 @@ import type { CredentialManager } from '@/authkit/refresh';
 import type { CredentialStore } from '@/authkit/secure';
 import { getRepos } from '@/db';
 import type { Repos } from '@/db/repos';
+import { dispatchOneOffAlert } from '@/alerts/dispatch';
+import { evaluateGlobalResetAlert } from '@/alerts/early-reset';
+import { mergeAlertSettings } from '@/alerts/evaluate';
 import { expoNotifier } from '@/alerts/expo-notifier';
 import { syncWidget } from '@/widgets/sync';
 import type { CycleDeps } from '@/refresh/coordinator';
@@ -47,8 +50,29 @@ export function getServices(): Promise<Services> {
     });
     const refreshPublicData = async () => {
       if (!(await codexReset.getEnabled())) return;
-      if (!(await repos.accounts.list()).some((a) => a.providerId === 'codex')) return;
-      await codexReset.refresh();
+      const codex = (await repos.accounts.list()).find(
+        (a) =>
+          a.providerId === 'codex' &&
+          !a.manual &&
+          a.authMethod !== 'manual' &&
+          a.authMethod !== 'webviewSession',
+      );
+      if (!codex) return;
+      const entry = await codexReset.refresh();
+      const settings = mergeAlertSettings(await repos.settings.getJson('alerts', null));
+      const event = evaluateGlobalResetAlert({
+        forecast: entry.data,
+        codexAccountId: codex.id,
+        now: new Date(),
+        enabled: settings.enabled && settings.earlyReset,
+      });
+      if (event) {
+        await dispatchOneOffAlert(event, {
+          alerts: repos.alerts,
+          notifier: expoNotifier,
+          now: () => Date.now(),
+        });
+      }
     };
     return {
       repos,

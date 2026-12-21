@@ -68,14 +68,18 @@ export const zh: Record<string, string> = {
   '{name}: the quota is available again.': '{name}：额度已恢复。',
   // Codex Reset public data
   'Reset chance': '重置概率',
+  'Next 6 hours': '未来 6 小时',
   'Next 24 hours': '未来 24 小时',
-  'Next 48 hours': '未来 48 小时',
   'Turn off reset chance': '关闭重置概率',
   'Codex reset chance': 'Codex 重置概率',
+  '6H reset chance': '6H重置概率',
   '24H reset chance': '24H重置概率',
-  '48H reset chance': '48H重置概率',
-  'Reset odds are fetched directly from codex-reset.com, an independent service, not OpenAI. Your API keys, ChatGPT access tokens, account IDs and personal usage are never sent to this site. Predictions do not guarantee your personal quota will recover. Allow public requests while this switch is on, including background refresh when available?':
-    '重置概率直接从 codex-reset.com 获取，它是独立第三方服务，并非 OpenAI。你的 API Key、ChatGPT 登录令牌、账户 ID 和个人用量都不会发送给该网站。预测不保证你的个人额度恢复。是否同意在开关开启期间请求这些公共数据，包括系统允许的后台刷新？',
+  'Reset odds and the latest global reset status are fetched directly from codex.lunarwerx.com, an independent service, not OpenAI. It shows 6-hour and 24-hour reset probabilities. While this switch is on, a global reset from the last 24 hours may also trigger a local notification. Your API keys, ChatGPT access tokens, account IDs and personal usage are never sent to this site. Predictions do not guarantee your personal quota will recover. Allow public requests while this switch is on, including background refresh when available?':
+    '重置概率和最近一次全局重置状态直接从 codex.lunarwerx.com 获取，它是独立第三方服务，并非 OpenAI。这里显示未来 6 小时和 24 小时的重置概率；开启期间，过去 24 小时内的全局重置也可能触发一条本地通知。你的 API Key、ChatGPT 登录令牌、账户 ID 和个人用量都不会发送给该网站。预测不保证你的个人额度恢复。是否同意在开关开启期间请求这些公共数据，包括系统允许的后台刷新？',
+  'Global reset occurred {ago}': '{ago}发生过全局重置',
+  'Codex global reset occurred': 'Codex 已发生全局重置',
+  'A global reset happened {ago}. Refresh to check your quota. (Source: codex.lunarwerx.com)':
+    '约 {ago}发生过全局重置，可刷新查看个人额度。（来源：codex.lunarwerx.com）',
   'Turn on': '开启',
   Low: '较低',
   Possible: '有可能',

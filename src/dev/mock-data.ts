@@ -219,12 +219,16 @@ function route(
   token: string | undefined,
   now: number,
 ): { status: number; json?: unknown } | undefined {
-  if (url === 'https://codex-reset.com/api/forecast') {
+  if (url === 'https://codex.lunarwerx.com/api/v1/forecast') {
     return {
       status: 200,
       json: {
-        probabilities: { rounded_24h: 22, rounded_48h: 41 },
-        updated_at: new Date(now - 2 * MIN).toISOString(),
+        apiVersion: '1',
+        generatedAt: new Date(now - 2 * MIN).toISOString(),
+        refreshIntervalSeconds: 300,
+        lastResetAt: new Date(now - 3 * HOUR).toISOString(),
+        nearTerm: { hours: 6, probability: 0.02 },
+        next24Hours: { probability: 0.22 },
       },
     };
   }
