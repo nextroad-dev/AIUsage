@@ -35,6 +35,8 @@ describe('loopback native wrapper', () => {
   });
 
   it('maps a refused port and a malformed native answer to port errors', async () => {
+    mockStart.mockResolvedValue(null);
+    await expect(startLoopback('codex', 1455, STATE)).rejects.toBeInstanceOf(LoopbackPortError);
     mockStart.mockResolvedValue({ error: 'port-unavailable' });
     await expect(startLoopback('openrouter', 51789, STATE)).rejects.toBeInstanceOf(
       LoopbackPortError,

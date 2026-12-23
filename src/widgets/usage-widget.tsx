@@ -12,6 +12,8 @@ import {
 } from '@expo/ui/swift-ui/modifiers';
 import { createWidget, type WidgetEnvironment } from 'expo-widgets';
 
+import type { accountFreshness } from '@/data/freshness';
+
 export interface WidgetMeter {
   /** translated window name, e.g. "5-hour window" */
   label: string;
@@ -28,6 +30,15 @@ export interface WidgetMeter {
 export interface WidgetAccount {
   name: string;
   meters: WidgetMeter[];
+  /** Actual snapshot observation time, never the time these props were built. */
+  observedAt?: number;
+  freshness?: ReturnType<typeof accountFreshness>['kind'];
+  /** Local age boundary; crossing it changes only the marker, not the observation. */
+  staleAt?: number;
+  /** Localized absolute observation time for compact/offline displays. */
+  lastReadText?: string;
+  /** Localized warning, empty for a fresh observation. */
+  freshnessText?: string;
 }
 
 export interface UsageWidgetProps {
@@ -36,6 +47,9 @@ export interface UsageWidgetProps {
   emptyText: string;
   resetsLabel: string;
   dueLabel: string;
+  /** Optional for compatibility with already-stored widget props. */
+  staleLabel?: string;
+  failedLabel?: string;
 }
 
 /**
@@ -53,6 +67,15 @@ const UsageWidget = (props: UsageWidgetProps, environment: WidgetEnvironment) =>
   const top = accounts[0];
   const tightest = top?.meters[0];
   const family = environment.widgetFamily;
+  const readHint = (account: WidgetAccount) =>
+    account.freshnessText ||
+    (account.freshness === 'stale'
+      ? props.staleLabel
+      : account.freshness === 'failed'
+        ? props.failedLabel
+        : '') ||
+    account.lastReadText ||
+    '';
 
   const MeterGauge = ({ meter, size }: { meter: WidgetMeter; size: number }) => (
     <VStack spacing={2}>
@@ -85,7 +108,12 @@ const UsageWidget = (props: UsageWidgetProps, environment: WidgetEnvironment) =>
   }
 
   if (family === 'accessoryInline') {
-    return <Text>{`${top.name} ${tightest ? pct(tightest.used) : ''}`}</Text>;
+    const hint = readHint(top);
+    // Keep a warning visible even if a long account name truncates the trailing hint.
+    const marker = top.freshness && top.freshness !== 'fresh' ? '! ' : '';
+    return (
+      <Text>{`${marker}${top.name} ${tightest ? pct(tightest.used) : ''}${hint ? ` · ${hint}` : ''}`}</Text>
+    );
   }
 
   if (family === 'accessoryCircular') {
@@ -95,7 +123,7 @@ const UsageWidget = (props: UsageWidgetProps, environment: WidgetEnvironment) =>
         currentValueLabel={<Text>{tightest ? pct(tightest.used) : '—'}</Text>}
         modifiers={[gaugeStyle('circularCapacity'), widgetURL('usage://')]}
       >
-        <Text>{tightest?.short ?? ''}</Text>
+        <Text>{top.freshness && top.freshness !== 'fresh' ? '!' : (tightest?.short ?? '')}</Text>
       </Gauge>
     );
   }
@@ -109,6 +137,17 @@ const UsageWidget = (props: UsageWidgetProps, environment: WidgetEnvironment) =>
             {`${m.short} ${pct(m.used)}`}
           </Text>
         ))}
+        {readHint(top) ? (
+          <Text
+            modifiers={[
+              font({ size: 10 }),
+              foregroundStyle({ type: 'hierarchical', style: 'secondary' }),
+              lineLimit(1),
+            ]}
+          >
+            {readHint(top)}
+          </Text>
+        ) : null}
       </VStack>
     );
   }
@@ -159,6 +198,17 @@ const UsageWidget = (props: UsageWidgetProps, environment: WidgetEnvironment) =>
             ]}
           >
             {props.dueLabel}
+          </Text>
+        ) : null}
+        {readHint(account) ? (
+          <Text
+            modifiers={[
+              font({ size: 10 }),
+              foregroundStyle({ type: 'hierarchical', style: 'secondary' }),
+              lineLimit(1),
+            ]}
+          >
+            {readHint(account)}
           </Text>
         ) : null}
       </VStack>

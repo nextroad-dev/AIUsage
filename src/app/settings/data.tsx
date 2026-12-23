@@ -1,16 +1,16 @@
-import { useRouter } from 'expo-router';
-import { useRef, useState } from 'react';
-import { Alert } from 'react-native';
+import { useRouter } from "expo-router";
+import { useRef, useState } from "react";
+import { Alert } from "react-native";
 
-import { expoBiometric } from '@/authkit/biometric';
-import { Screen } from '@/components/screen';
-import { Row, Section } from '@/components/section';
-import { useAccountActions } from '@/data/hooks';
-import { useT } from '@/i18n';
-import { usePreferences } from '@/providers/preferences';
-import { Button } from '@/ui/controls';
-import { haptics } from '@/ui/haptics';
-import { ToggleRow } from '@/ui/toggles';
+import { expoBiometric } from "@/authkit/biometric";
+import { Screen } from "@/components/screen";
+import { Row, Section } from "@/components/section";
+import { useAccountActions } from "@/data/hooks";
+import { useT } from "@/i18n";
+import { usePreferences } from "@/providers/preferences";
+import { Button } from "@/ui/controls";
+import { haptics } from "@/ui/haptics";
+import { ToggleRow } from "@/ui/toggles";
 
 export default function DataSettingsScreen() {
   const router = useRouter();
@@ -21,7 +21,6 @@ export default function DataSettingsScreen() {
   const busy = useRef(false);
 
   const toggleAppLock = async (next: boolean) => {
-    if (busy.current) return;
     busy.current = true;
     setAuthenticating(true);
     try {
@@ -34,16 +33,21 @@ export default function DataSettingsScreen() {
       if (next) {
         if (!available) {
           Alert.alert(
-            t('Biometric lock unavailable'),
-            t('Set up Face ID, Touch ID or fingerprint in system settings first.'),
+            t("Biometric lock unavailable"),
+            t(
+              "Set up Face ID, Touch ID or fingerprint in system settings first.",
+            ),
           );
           return;
         }
-        if (await expoBiometric.authenticate(t('Unlock AI Usage'))) {
+        if (await expoBiometric.authenticate(t("Unlock AI Usage"))) {
           haptics.success();
           setBiometricLock(true);
         }
-      } else if (!available || (await expoBiometric.authenticate(t('Turn off app lock')))) {
+      } else if (
+        !available ||
+        (await expoBiometric.authenticate(t("Turn off app lock")))
+      ) {
         haptics.success();
         setBiometricLock(false);
       }
@@ -57,13 +61,15 @@ export default function DataSettingsScreen() {
 
   const confirmClear = () =>
     Alert.alert(
-      t('Delete all data?'),
-      t('This removes every account, credential and usage history from this device.'),
+      t("Delete all data?"),
+      t(
+        "This removes every account, credential and usage history from this device.",
+      ),
       [
-        { text: t('Cancel'), style: 'cancel' },
+        { text: t("Cancel"), style: "cancel" },
         {
-          text: t('Delete everything'),
-          style: 'destructive',
+          text: t("Delete everything"),
+          style: "destructive",
           onPress: async () => {
             haptics.warning();
             try {
@@ -72,8 +78,10 @@ export default function DataSettingsScreen() {
             } catch {
               haptics.error();
               Alert.alert(
-                t('Some data could not be deleted'),
-                t('The remaining accounts are still listed. Try again, or remove them one by one.'),
+                t("Some data could not be deleted"),
+                t(
+                  "The remaining accounts are still listed. Try again, or remove them one by one.",
+                ),
               );
             }
           },
@@ -83,9 +91,9 @@ export default function DataSettingsScreen() {
 
   return (
     <Screen safeTop={false}>
-      <Section title={t('Security')}>
+      <Section title={t("Security")}>
         <ToggleRow
-          label={t('App lock')}
+          label={t("App lock")}
           value={biometricLock}
           onChange={(v) => {
             if (!busy.current) void toggleAppLock(v);
@@ -93,11 +101,18 @@ export default function DataSettingsScreen() {
           disabled={authenticating}
         />
       </Section>
-      <Section title={t('Backup')}>
-        <Row title={t('Backup & restore')} onPress={() => router.push('/settings/backup')} />
+      <Section title={t("Backup")}>
+        <Row
+          title={t("Backup & restore")}
+          onPress={() => router.push("/settings/backup")}
+        />
       </Section>
       <Section>
-        <Button title={t('Delete all data')} kind="destructive" onPress={confirmClear} />
+        <Button
+          title={t("Delete all data")}
+          kind="destructive"
+          onPress={confirmClear}
+        />
       </Section>
     </Screen>
   );

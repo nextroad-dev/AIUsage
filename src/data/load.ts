@@ -137,16 +137,18 @@ async function burnStats(
 ): Promise<Record<string, BalanceBurnStats> | undefined> {
   const burnMeters = snapshot.meters.filter(isBurnMeter);
   if (burnMeters.length === 0) return undefined;
+  const observedAt = Date.parse(snapshot.fetchedAt);
+  if (!Number.isFinite(observedAt)) return undefined;
   const samples = await repos.snapshots.recentMeterSamples(
     snapshot.accountId,
     snapshot.meters,
     7,
-    nowMs,
+    observedAt,
   );
   const out: Record<string, BalanceBurnStats> = {};
   for (const m of burnMeters) {
     const key = meterKey(m);
-    const stats = forecastBalanceBurn(m, samples[key] ?? [], nowMs);
+    const stats = forecastBalanceBurn(m, samples[key] ?? [], observedAt, nowMs);
     if (stats) out[key] = stats;
   }
   return out;

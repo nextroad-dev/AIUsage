@@ -160,9 +160,18 @@ describe('refreshAccount', () => {
   it('backs off after repeated failures and honors Retry-After', async () => {
     const s = await setup({ [POE]: { status: 429, headers: { 'retry-after': '600' } } });
     await s.add('a', 'poe');
-    await refreshAccount(s.deps, 'a');
+    const retryAfterAt = s.clock.t + 10 * 60_000;
+    expect(await refreshAccount(s.deps, 'a')).toMatchObject({
+      type: 'failed',
+      kind: 'rate-limited',
+      retryAfterAt,
+    });
     s.clock.t += 5 * 60_000;
-    expect((await refreshAccount(s.deps, 'a', { force: true })).type).toBe('skipped'); // still inside Retry-After
+    expect(await refreshAccount(s.deps, 'a', { force: true })).toEqual({
+      type: 'skipped',
+      reason: 'rate-limited',
+      retryAfterAt,
+    }); // still inside Retry-After
     s.clock.t += 6 * 60_000;
     expect((await refreshAccount(s.deps, 'a', { force: true })).type).toBe('failed'); // allowed again
   });
@@ -355,6 +364,7 @@ describe.each([
         expect(await refreshAccount(s.deps, 'oauth', { force: true })).toEqual({
           type: 'skipped',
           reason: 'rate-limited',
+          retryAfterAt: NOW.getTime() + 120_000,
         });
         expect(s.f.calls).toHaveLength(1);
         s.clock.t += 120_001;
@@ -545,7 +555,11 @@ describe('refreshAll / loadSnapshot', () => {
       refreshAll(s.deps, { force: true }),
     ]);
     expect(single).toMatchObject({ type: 'failed', kind: 'rate-limited' });
-    expect(all.a).toEqual({ type: 'skipped', reason: 'rate-limited' });
+    expect(all.a).toEqual({
+      type: 'skipped',
+      reason: 'rate-limited',
+      retryAfterAt: NOW.getTime() + 600_000,
+    });
     expect(s.f.calls).toHaveLength(1);
   });
 

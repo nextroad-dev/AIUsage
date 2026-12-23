@@ -57,6 +57,16 @@ function setup(over: Partial<Parameters<typeof AccountAlertsSection>[0]> = {}) {
 afterEach(() => setLocale('en'));
 
 describe('AccountAlertsSection', () => {
+  it('starts model-scoped low-balance and spend thresholds empty when no rule exists', async () => {
+    const modelBalance: Meter = { ...balance, scope: { type: 'model', name: 'Opus' } };
+    const { props, onSetThresholdRule } = setup({ meters: [modelBalance, unlimited] });
+    await render(<AccountAlertsSection {...props} />);
+    expect(screen.getByText('Credits (Opus)')).toBeTruthy();
+    expect(screen.getByLabelText('Low balance alert (USD)').props.value).toBe('');
+    expect(screen.getByLabelText('Budget limit (USD)').props.value).toBe('');
+    await fireEvent(screen.getByLabelText('Budget limit (USD)'), 'blur');
+    expect(onSetThresholdRule).not.toHaveBeenCalled();
+  });
   it('offers the ratio override choices and reports the picked one', async () => {
     const { props, onSetRatioOverride } = setup({
       meters: [pct],
@@ -128,6 +138,75 @@ describe('AccountAlertsSection', () => {
       meter: unlimited,
       kind: 'spend-over',
       threshold: null,
+    });
+  });
+
+  describe.each([
+    ['low balance', balance, 'balance-low', 'Low balance alert (USD)'],
+    ['budget', unlimited, 'spend-over', 'Budget limit (USD)'],
+  ] as const)('%s input protection', (_name, meter, kind, label) => {
+    const withThreshold = () =>
+      setup({
+        meters: [meter],
+        rules: [rule({ meterId: meter.id, kind, threshold: 5 })],
+      });
+
+    it.each(['Infinity', 'NaN', '-1', '0', '12 USD', '1,234.56', '1.234,56'])(
+      'shows an inline error and preserves the existing rule for %j',
+      async (text) => {
+        const { props, onSetThresholdRule } = withThreshold();
+        await render(<AccountAlertsSection {...props} />);
+        const input = screen.getByLabelText(label);
+        await fireEvent.changeText(input, text);
+        await fireEvent(input, 'submitEditing');
+        await fireEvent(input, 'blur');
+        expect(onSetThresholdRule).not.toHaveBeenCalled();
+        expect(screen.getByRole('alert').props.children).toBe(
+          'Enter a number greater than 0, or leave blank to clear.',
+        );
+        expect(screen.getByLabelText(label).props.value).toBe(text);
+      },
+    );
+
+    it('accepts comma decimals after correction and avoids duplicate submit/blur commits', async () => {
+      const { props, onSetThresholdRule } = withThreshold();
+      await render(<AccountAlertsSection {...props} />);
+      const input = screen.getByLabelText(label);
+      await fireEvent.changeText(input, '5 USD');
+      await fireEvent(input, 'blur');
+      expect(onSetThresholdRule).not.toHaveBeenCalled();
+      expect(screen.getByRole('alert')).toBeTruthy();
+
+      await fireEvent.changeText(input, '12,50');
+      expect(screen.queryByRole('alert')).toBeNull();
+      await fireEvent(input, 'submitEditing');
+      await fireEvent(input, 'blur');
+      expect(onSetThresholdRule).toHaveBeenCalledTimes(1);
+      expect(onSetThresholdRule).toHaveBeenCalledWith({ meter, kind, threshold: 12.5 });
+    });
+
+    it.each(['', ' \t\n '])('only clears the existing rule for blank input: %j', async (text) => {
+      const { props, onSetThresholdRule } = withThreshold();
+      await render(<AccountAlertsSection {...props} />);
+      const input = screen.getByLabelText(label);
+      await fireEvent.changeText(input, text);
+      await fireEvent(input, 'submitEditing');
+      await fireEvent(input, 'blur');
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(onSetThresholdRule).toHaveBeenCalledTimes(1);
+      expect(onSetThresholdRule).toHaveBeenCalledWith({ meter, kind, threshold: null });
+    });
+
+    it('does not rewrite the existing rule when invalid input is corrected to its saved value', async () => {
+      const { props, onSetThresholdRule } = withThreshold();
+      await render(<AccountAlertsSection {...props} />);
+      const input = screen.getByLabelText(label);
+      await fireEvent.changeText(input, '0');
+      await fireEvent(input, 'blur');
+      await fireEvent.changeText(input, '5,00');
+      await fireEvent(input, 'submitEditing');
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(onSetThresholdRule).not.toHaveBeenCalled();
     });
   });
 

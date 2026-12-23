@@ -58,7 +58,7 @@ export interface RelayInspection {
   /** the adapter to use on later refreshes */
   adapter: RelayType;
   /** time spent probing the relay during this inspection, in milliseconds */
-  latencyMs?: number;
+  latencyMs: number;
 }
 
 export interface ProbeResponse {
@@ -108,7 +108,6 @@ export function normalizeBaseUrl(input: string): string {
   if (!s) throw new Error('empty base URL');
   if (!/^https?:\/\//i.test(s)) s = `https://${s}`;
   const url = new URL(s);
-  if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new Error('unsupported scheme');
   if (url.protocol === 'http:' && !isPrivateHost(url.hostname)) throw new InsecureBaseUrlError();
   let path = url.pathname.replace(/\/+$/, '');
   path = path.replace(/\/(v1|api)$/i, '');
@@ -162,9 +161,9 @@ export function probe(
   const key = `${auth ? 'k' : 'p'}:${path}${headerKey}`;
   const hit = ctx.cache.get(key);
   if (hit) return hit;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), ctx.timeoutMs);
   const run = (async (): Promise<ProbeResponse> => {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), ctx.timeoutMs);
     try {
       const res = await ctx.fetch(`${ctx.baseUrl}${path}`, {
         method: 'GET',
@@ -185,10 +184,8 @@ export function probe(
       return { status: res.status, json, text };
     } catch {
       return { status: 0 };
-    } finally {
-      clearTimeout(timer);
     }
-  })();
+  })().finally(() => clearTimeout(timer));
   ctx.cache.set(key, run);
   return run;
 }
@@ -341,7 +338,7 @@ async function systemAccessBilling(ctx: DetectContext): Promise<BillingInfo | un
   const usedRaw = num(d.used_quota);
   if (quota === undefined && usedRaw === undefined) return undefined;
   const display = newApiDisplay(dataOf(status));
-  const conv = (q: number | undefined) => (q === undefined ? undefined : round(q * display.factor));
+  const conv = (q: number) => round(q * display.factor);
   const out: BillingInfo = { supported: true, currency: display.currency };
   if (quota !== undefined) out.remaining = conv(quota);
   if (usedRaw !== undefined) out.used = conv(usedRaw);
@@ -655,7 +652,7 @@ export async function refreshBilling(input: InspectInput & { adapter?: string })
   adapter: RelayType;
   keyRejected: boolean;
   version?: string;
-  latencyMs?: number;
+  latencyMs: number;
 }> {
   const baseUrl = normalizeBaseUrl(input.baseUrl);
   const userId = input.userId?.trim() || undefined;

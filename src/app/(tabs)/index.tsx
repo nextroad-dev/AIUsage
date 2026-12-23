@@ -1,5 +1,5 @@
 import { useRouter } from 'expo-router';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 
@@ -9,8 +9,9 @@ import { ScreenHeader } from '@/components/screen-header';
 import { ThemedText } from '@/components/themed-text';
 import { Spacing } from '@/constants/theme';
 import { formatAgo, formatAmount, formatDate } from '@/core/format';
+import { freshnessSummary } from '@/data/freshness';
 import { convertCurrencyTotals, DEFAULT_CURRENCY_DISPLAY } from '@/data/prices';
-import { lastUpdated, nextRenewal, orderViews, subscriptionTotals } from '@/data/summary';
+import { nextRenewal, orderViews, subscriptionTotals } from '@/data/summary';
 import {
   useAccountViews,
   useCurrencyDisplay,
@@ -32,6 +33,7 @@ import { UpdateNotice } from '@/ui/update-notice';
 import { useUpdateNotice } from '@/data/update-check';
 import { ResetChanceLine } from '@/ui/reset-chance-line';
 import { useCodexResetPreference } from '@/data/codex-reset/preferences';
+import { subscribeLateRefreshCompletion } from '@/refresh/coordinator';
 import { enterFade, enterItem, exitFade, layoutShift } from '@/ui/motion';
 import {
   filterOverviewViews,
@@ -54,36 +56,54 @@ export default function OverviewScreen() {
   const [filter, setFilter] = useState<OverviewFilter>('all');
   const [query, setQuery] = useState('');
   const [notice, setNotice] = useState<RefreshSummary>();
+  const noticeRef = useRef<RefreshSummary | undefined>(undefined);
+  const showNotice = useCallback((summary?: RefreshSummary) => {
+    noticeRef.current = summary;
+    setNotice(summary);
+  }, []);
   const [refreshError, setRefreshError] = useState(false);
   // only a pull shows the pull spinner; the refresh on open and the header button have their own
   const [pulling, setPulling] = useState(false);
-  const closeNotice = useCallback(() => setNotice(undefined), []);
+  const closeNotice = useCallback(() => showNotice(undefined), [showNotice]);
+
+  // A timeout only stopped waiting; replace that message when the same real work finally settles.
+  // AppLifecycle invalidates cached queries separately. This listener never starts another request.
+  useEffect(
+    () =>
+      subscribeLateRefreshCompletion((event) => {
+        if (noticeRef.current?.kind !== 'timeout') return;
+        if (event.type === 'failed') {
+          showNotice(undefined);
+          setRefreshError(true);
+        } else {
+          showNotice(summarizeCycle(event.result, views.data ?? []));
+        }
+      }),
+    [showNotice, views.data],
+  );
 
   // A pull or the refresh button reports what it did: how many accounts updated, or which ones
   // failed and why. The automatic refresh on open stays silent.
-  const refreshNow = (source: 'button' | 'pull') => {
+  const refreshNow = (source: 'button' | 'pull' | 'retry', accountIds?: string[]) => {
     // a refresh already running (e.g. the one on open) is not doubled up
     if (refresh.isPending) return;
-    setNotice(undefined);
+    showNotice(undefined);
     setRefreshError(false);
     if (source === 'pull') setPulling(true);
-    refresh.mutate(
-      { force: true },
-      {
-        onSettled: () => setPulling(false),
-        onError: () => {
-          setRefreshError(true);
-          haptics.warning();
-        },
-        onSuccess: (result) => {
-          const s = summarizeCycle(result, views.data ?? []);
-          if (s.kind === 'ok' && s.updated === 0) return;
-          if (s.kind === 'ok') haptics.success();
-          else haptics.warning();
-          setNotice(s);
-        },
+    const options = { force: true, ...(accountIds ? { accountIds } : {}) };
+    refresh.mutate(options, {
+      onSettled: () => setPulling(false),
+      onError: () => {
+        setRefreshError(true);
+        haptics.warning();
       },
-    );
+      onSuccess: (result) => {
+        const s = summarizeCycle(result, views.data ?? []);
+        if (s.kind === 'ok') haptics.success();
+        else if (s.kind !== 'idle') haptics.warning();
+        showNotice(s);
+      },
+    });
   };
 
   // Refresh once when the app opens; the rate limiter makes this cheap if data is recent.
@@ -101,7 +121,7 @@ export default function OverviewScreen() {
     query,
     (provider) => t(provider.name),
   );
-  const updatedAt = lastUpdated(list);
+  const freshness = freshnessSummary(list, now.getTime());
   const totalsRecord = subscriptionTotals(list);
   const totals = Object.entries(totalsRecord);
   const converted = convertCurrencyTotals(totalsRecord, currencyDisplay);
@@ -120,9 +140,13 @@ export default function OverviewScreen() {
       <ScreenHeader
         title={t('Usage')}
         subtitle={
-          updatedAt === undefined
+          freshness.total === 0
             ? undefined
-            : t('Updated {ago}', { ago: formatAgo(updatedAt, now.getTime(), t) })
+            : freshness.lastSuccessAt === undefined
+              ? t('No successful updates yet')
+              : t('Latest successful update {ago}', {
+                  ago: formatAgo(freshness.lastSuccessAt, now.getTime(), t),
+                })
         }
         action={
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: Spacing.one }}>
@@ -136,9 +160,30 @@ export default function OverviewScreen() {
         }
       />
 
+      {freshness.total > 0 ? (
+        <ThemedText
+          type="caption"
+          style={{ color: freshness.needsAttention > 0 ? theme.warn : theme.textSecondary }}
+          accessibilityLiveRegion="polite"
+        >
+          {t('Up to date: {current}/{total} · Need refresh: {n}', {
+            current: freshness.current,
+            total: freshness.total,
+            n: freshness.needsAttention,
+          })}
+        </ThemedText>
+      ) : null}
+
       {update.notice ? <UpdateNotice release={update.notice} onDismiss={update.dismiss} /> : null}
 
-      {notice ? <RefreshNotice summary={notice} onClose={closeNotice} /> : null}
+      {notice ? (
+        <RefreshNotice
+          summary={notice}
+          onClose={closeNotice}
+          onRetryFailed={(accountIds) => refreshNow('retry', accountIds)}
+          retrying={refresh.isPending}
+        />
+      ) : null}
 
       {refreshError ? (
         <Band>

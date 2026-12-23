@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { View } from 'react-native';
 import Animated from 'react-native-reanimated';
 
@@ -16,6 +16,7 @@ import { useT } from '@/i18n';
 import { Field, Segmented } from '@/ui/controls';
 import { exitFade } from '@/ui/motion';
 import { Notice } from '@/ui/notice';
+import { formatPositiveNumberInput, parsePositiveNumberInput } from '@/ui/number-input';
 
 /**
  * Price, billing cycle and renewal date for one account. Providers only report renewals;
@@ -38,14 +39,28 @@ export function SubscriptionSection({
 }) {
   const t = useT();
   const theme = useTheme();
-  const [amount, setAmount] = useState(price ? String(price.amount) : '');
+  const [amount, setAmount] = useState(() =>
+    price ? formatPositiveNumberInput(price.amount) : '',
+  );
   const [currency, setCurrency] = useState<Price['currency']>(price?.currency ?? 'USD');
   const [cycle, setCycle] = useState<BillingCycle>(price?.cycle ?? 'monthly');
   const [renewalInput, setRenewalInput] = useState(formatRenewalInput(manualRenewsAt));
+  const lastPrice = useRef<Price | null>(price ?? null);
+  const parsedAmount = parsePositiveNumberInput(amount);
 
   const commitPrice = (c: Price['currency'] = currency, cy: BillingCycle = cycle) => {
-    const n = Number(amount.replace(',', '.'));
-    onSavePrice(Number.isFinite(n) && n > 0 ? { amount: n, currency: c, cycle: cy } : null);
+    if (parsedAmount.type === 'invalid') return;
+    const next =
+      parsedAmount.type === 'valid' ? { amount: parsedAmount.value, currency: c, cycle: cy } : null;
+    const previous = lastPrice.current;
+    if (
+      previous?.amount === next?.amount &&
+      previous?.currency === next?.currency &&
+      (previous?.cycle ?? 'monthly') === (next?.cycle ?? 'monthly')
+    )
+      return;
+    lastPrice.current = next;
+    onSavePrice(next);
   };
 
   const renewalInvalid = renewalInput.trim().length > 0 && parseRenewalInput(renewalInput) === null;
@@ -69,16 +84,28 @@ export function SubscriptionSection({
           <ThemedText type="small">{providerRenewal.text}</ThemedText>
         )
       ) : null}
-      <Field
-        label={cycle === 'yearly' ? t('Yearly price') : t('Monthly price')}
-        value={amount}
-        onChangeText={setAmount}
-        onBlur={() => commitPrice()}
-        onSubmitEditing={() => commitPrice()}
-        keyboardType="decimal-pad"
-        returnKeyType="done"
-        placeholder={t('Optional')}
-      />
+      <View style={{ gap: Spacing.one }}>
+        <Field
+          label={cycle === 'yearly' ? t('Yearly price') : t('Monthly price')}
+          value={amount}
+          onChangeText={setAmount}
+          onBlur={() => commitPrice()}
+          onSubmitEditing={() => commitPrice()}
+          keyboardType="decimal-pad"
+          returnKeyType="done"
+          placeholder={t('Optional')}
+        />
+        {parsedAmount.type === 'invalid' ? (
+          <ThemedText
+            type="small"
+            accessibilityRole="alert"
+            accessibilityLiveRegion="polite"
+            style={{ color: theme.bad }}
+          >
+            {t('Enter a number greater than 0, or leave blank to clear.')}
+          </ThemedText>
+        ) : null}
+      </View>
       {/* the billing cycle and currency belong to the price: offered once there is a price */}
       {amount.trim() ? (
         <Animated.View exiting={exitFade} style={{ gap: Spacing.three }}>

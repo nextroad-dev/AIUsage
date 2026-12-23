@@ -1,18 +1,19 @@
-import { z } from 'zod';
+import { z } from "zod";
 
-import { backoffMs } from '@/core/backoff';
-import { HttpError, RateLimitedError, TimeoutError } from '@/core/errors';
-import { requestJson } from '@/core/http';
-import type { SettingsRepo } from '@/db/repos';
-import { schemas, type Endpoint, type Forecast, type Payloads } from './models';
+import { backoffMs } from "@/core/backoff";
+import { HttpError, RateLimitedError, TimeoutError } from "@/core/errors";
+import { requestJson } from "@/core/http";
+import type { SettingsRepo } from "@/db/repos";
+import { schemas, type Endpoint, type Forecast, type Payloads } from "./models";
 
-export const SOURCE = 'https://codex.lunarwerx.com/';
-export const USER_AGENT = 'AIUsage/1.0 (+https://github.com/nextroad-dev/AIUsage)';
+export const SOURCE = "https://codex.lunarwerx.com/";
+export const USER_AGENT =
+  "AIUsage/1.0 (+https://github.com/nextroad-dev/AIUsage)";
 export const CACHE_MS = 5 * 60_000;
 export const STALE_MS = 15 * 60_000;
 export const TIMEOUT_MS = 8_000;
-const PREFIX = 'codex-reset:v2:';
-export const CONSENT_KEY = 'codex-reset:consent:v2';
+const PREFIX = "codex-reset:v2:";
+export const CONSENT_KEY = "codex-reset:consent:v2";
 const consentSchema = z.object({
   version: z.literal(1),
   source: z.literal(SOURCE),
@@ -20,10 +21,10 @@ const consentSchema = z.object({
   acceptedAt: z.number().finite().nonnegative().optional(),
 });
 const paths: Record<Endpoint, string> = {
-  forecast: 'v1/forecast',
+  forecast: "v1/forecast",
 };
 
-export type DataError = 'rate-limited' | 'timeout' | 'invalid' | 'unavailable';
+export type DataError = "rate-limited" | "timeout" | "invalid" | "unavailable";
 export interface CachedData<T> {
   data?: T;
   fetchedAt?: number;
@@ -41,11 +42,13 @@ const envelopeSchema = z.object({
   attemptedAt: z.number().finite().nonnegative().optional(),
   retryAt: z.number().finite().nonnegative(),
   failures: z.number().int().nonnegative(),
-  error: z.enum(['rate-limited', 'timeout', 'invalid', 'unavailable']).optional(),
+  error: z
+    .enum(["rate-limited", "timeout", "invalid", "unavailable"])
+    .optional(),
   publishedCheckedAt: z.iso.datetime({ offset: true }).optional(),
   publishedExpiresAt: z.iso.datetime({ offset: true }).optional(),
 });
-type Store = Pick<SettingsRepo, 'getJson' | 'setJson'>;
+type Store = Pick<SettingsRepo, "getJson" | "setJson">;
 
 export function isDataStale<T>(
   entry: CachedData<T>,
@@ -83,7 +86,9 @@ export class CodexResetService {
   private generation = 0;
   private controllers = new Set<AbortController>();
 
-  constructor(private deps: { store: Store; fetch: typeof fetch; now: () => number }) {}
+  constructor(
+    private deps: { store: Store; fetch: typeof fetch; now: () => number },
+  ) {}
 
   /** Missing, invalid or unreadable consent is always off. No network is needed to read it. */
   async getEnabled(): Promise<boolean> {
@@ -93,7 +98,10 @@ export class CodexResetService {
       .then((raw) => {
         const saved = consentSchema.safeParse(raw);
         if (this.generation === generation) {
-          this.enabled = saved.success && saved.data.enabled && saved.data.acceptedAt !== undefined;
+          this.enabled =
+            saved.success &&
+            saved.data.enabled &&
+            saved.data.acceptedAt !== undefined;
         }
       })
       .catch(() => {});
@@ -132,7 +140,7 @@ export class CodexResetService {
     this.originReady ??= this.deps.store
       .getJson<unknown>(`${PREFIX}retry-at`, 0)
       .then((value) => {
-        if (typeof value === 'number' && Number.isFinite(value))
+        if (typeof value === "number" && Number.isFinite(value))
           this.originRetryAt = Math.max(this.originRetryAt, value);
       })
       .catch(() => {});
@@ -143,7 +151,9 @@ export class CodexResetService {
     const key = endpoint;
     const inflight = this.running.get(key);
     if (inflight) return inflight as Promise<CachedData<Payloads[K]>>;
-    const work = this.read(endpoint, key).finally(() => this.running.delete(key));
+    const work = this.read(endpoint, key).finally(() =>
+      this.running.delete(key),
+    );
     this.running.set(key, work);
     return work;
   }
@@ -158,7 +168,9 @@ export class CodexResetService {
     const schema = schemas[endpoint];
     let previous = this.cache.get(key) as CachedData<Payloads[K]> | undefined;
     if (!previous) {
-      const raw = await this.deps.store.getJson<unknown>(PREFIX + key, null).catch(() => null);
+      const raw = await this.deps.store
+        .getJson<unknown>(PREFIX + key, null)
+        .catch(() => null);
       const saved = envelopeSchema.safeParse(raw);
       if (saved.success) {
         const payload = schema.safeParse(saved.data.data);
@@ -169,13 +181,14 @@ export class CodexResetService {
       }
     }
     previous ??= { retryAt: 0, failures: 0 };
-    if (!this.enabled || generation !== this.generation) return { retryAt: 0, failures: 0 };
+    if (!this.enabled || generation !== this.generation)
+      return { retryAt: 0, failures: 0 };
     this.cache.set(key, previous);
     const now = this.deps.now();
     if (now < this.originRetryAt) {
       return {
         ...previous,
-        error: 'rate-limited',
+        error: "rate-limited",
         retryAt: Math.max(previous.retryAt, this.originRetryAt),
       };
     }
@@ -186,7 +199,8 @@ export class CodexResetService {
     this.cache.set(key, reserved);
     await this.deps.store.setJson(PREFIX + key, reserved).catch(() => {});
 
-    if (!this.enabled || generation !== this.generation) return { retryAt: 0, failures: 0 };
+    if (!this.enabled || generation !== this.generation)
+      return { retryAt: 0, failures: 0 };
     const controller = new AbortController();
     this.controllers.add(controller);
     let unlinkTimeout: (() => void) | undefined;
@@ -197,17 +211,22 @@ export class CodexResetService {
     try {
       const result = await requestJson(`${SOURCE}api/${paths[endpoint]}`, {
         timeoutMs: TIMEOUT_MS,
-        headers: { 'User-Agent': USER_AGENT },
+        headers: { "User-Agent": USER_AGENT },
         fetch: async (...args) => {
           const [url, init] = args;
           const abort = () => controller.abort();
-          init?.signal?.addEventListener('abort', abort);
-          unlinkTimeout = () => init?.signal?.removeEventListener('abort', abort);
-          if (init?.signal?.aborted) controller.abort();
-          const res = await this.deps.fetch(url, { ...init, signal: controller.signal });
+          init?.signal?.addEventListener("abort", abort);
+          unlinkTimeout = () =>
+            init?.signal?.removeEventListener("abort", abort);
+          // requestJson creates this signal immediately before invoking the adapter; the
+          // listener above observes every timeout from this point onwards.
+          const res = await this.deps.fetch(url, {
+            ...init,
+            signal: controller.signal,
+          });
           const time = z.iso.datetime({ offset: true });
-          const c = time.safeParse(res.headers.get('x-published-checked-at'));
-          const e = time.safeParse(res.headers.get('x-published-expires-at'));
+          const c = time.safeParse(res.headers.get("x-published-checked-at"));
+          const e = time.safeParse(res.headers.get("x-published-expires-at"));
           checked = c.success ? c.data : undefined;
           expires = e.success ? e.data : undefined;
           // Public-site authorization failure must never enter the credential error path.
@@ -215,7 +234,8 @@ export class CodexResetService {
           return res;
         },
       });
-      if (!this.enabled || generation !== this.generation) return { retryAt: 0, failures: 0 };
+      if (!this.enabled || generation !== this.generation)
+        return { retryAt: 0, failures: 0 };
       const data = schema.safeParse(result.json);
       if (!data.success) throw new InvalidDataError();
       const finished = this.deps.now();
@@ -229,7 +249,8 @@ export class CodexResetService {
         publishedExpiresAt: expires,
       };
     } catch (error) {
-      if (!this.enabled || generation !== this.generation) return { retryAt: 0, failures: 0 };
+      if (!this.enabled || generation !== this.generation)
+        return { retryAt: 0, failures: 0 };
       const finished = this.deps.now();
       const failures = previous.failures + 1;
       // At least 5 minutes between attempts, including manual refresh, failures and remounts.
@@ -245,19 +266,25 @@ export class CodexResetService {
         retryAt: finished + wait,
         error:
           error instanceof RateLimitedError
-            ? 'rate-limited'
+            ? "rate-limited"
             : error instanceof TimeoutError
-              ? 'timeout'
+              ? "timeout"
               : error instanceof InvalidDataError
-                ? 'invalid'
-                : 'unavailable',
+                ? "invalid"
+                : "unavailable",
       };
       // 401/403 from this public site is a data-source failure, never account auth expiry.
-      if (error instanceof HttpError && error.status >= 400 && error.status < 500)
+      if (
+        error instanceof HttpError &&
+        error.status >= 400 &&
+        error.status < 500
+      )
         next.retryAt = finished + 60 * 60_000;
       if (error instanceof RateLimitedError) {
         this.originRetryAt = Math.max(this.originRetryAt, next.retryAt);
-        await this.deps.store.setJson(`${PREFIX}retry-at`, this.originRetryAt).catch(() => {});
+        await this.deps.store
+          .setJson(`${PREFIX}retry-at`, this.originRetryAt)
+          .catch(() => {});
       }
     } finally {
       unlinkTimeout?.();
@@ -269,7 +296,7 @@ export class CodexResetService {
   }
 
   async refresh(): Promise<CachedData<Forecast>> {
-    return this.load('forecast');
+    return this.load("forecast");
   }
 }
 

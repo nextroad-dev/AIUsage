@@ -10,7 +10,7 @@ import { ThemedText } from '@/components/themed-text';
 import { Spacing } from '@/constants/theme';
 import { formatAmount } from '@/core/format';
 import { keys, useServices } from '@/data/hooks';
-import { newId } from '@/data/services';
+import { newId, type Services } from '@/data/services';
 import { useTheme } from '@/hooks/use-theme';
 import { useT } from '@/i18n';
 import { relaySnapshot } from '@/providers/relay';
@@ -96,8 +96,8 @@ export default function AddRelayScreen() {
 
   const canAdd = !!result && result.key.valid !== false && result.billing.supported && !!services;
 
-  const add = async () => {
-    if (!result || !services || saving) return;
+  const add = async (result: RelayInspection, services: Services) => {
+    if (saving) return;
     setSaving(true);
     setError(undefined);
     const id = newId();
@@ -213,7 +213,7 @@ export default function AddRelayScreen() {
                     : RELAY_TYPE_NAMES[result.provider.type],
                   result.provider.version,
                   result.provider.baseUrl.replace(/^https?:\/\//, ''),
-                  result.latencyMs !== undefined ? `${result.latencyMs} ms` : undefined,
+                  `${result.latencyMs} ms`,
                 ]
                   .filter(Boolean)
                   .join('  ')}
@@ -292,7 +292,7 @@ export default function AddRelayScreen() {
                 autoCapitalize="sentences"
                 editable={!saving}
               />
-              <Button title={t('Add')} onPress={add} loading={saving} />
+              <Button title={t('Add')} onPress={() => add(result, services)} loading={saving} />
             </View>
           ) : null}
         </Animated.View>

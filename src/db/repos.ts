@@ -1,6 +1,12 @@
-import type { ManualAccountConfig, ManualState } from '@/core/manual';
-import type { AuthMethod, Meter, MeterKind, SnapshotStatus, UsageSnapshot } from '@/core/types';
-import type { SqlDriver } from '@/db/driver';
+import type { ManualAccountConfig, ManualState } from "@/core/manual";
+import type {
+  AuthMethod,
+  Meter,
+  MeterKind,
+  SnapshotStatus,
+  UsageSnapshot,
+} from "@/core/types";
+import type { SqlDriver } from "@/db/driver";
 
 const HOUR = 3_600_000;
 const DAY = 86_400_000;
@@ -39,7 +45,9 @@ const toAccount = (r: AccountRow): Account => ({
   label: r.label,
   region: r.region ?? undefined,
   authMethod: r.auth_method as AuthMethod,
-  manual: r.config_json ? (JSON.parse(r.config_json) as ManualAccountConfig) : undefined,
+  manual: r.config_json
+    ? (JSON.parse(r.config_json) as ManualAccountConfig)
+    : undefined,
   sortOrder: r.sort_order,
   createdAt: r.created_at,
 });
@@ -47,11 +55,16 @@ const toAccount = (r: AccountRow): Account => ({
 export class AccountRepo {
   constructor(private db: SqlDriver) {}
 
-  async create(a: Omit<Account, 'sortOrder'> & { sortOrder?: number }): Promise<void> {
+  async create(
+    a: Omit<Account, "sortOrder"> & { sortOrder?: number },
+  ): Promise<void> {
     const sort =
       a.sortOrder ??
-      ((await this.db.first<{ m: number | null }>('SELECT MAX(sort_order) AS m FROM accounts'))
-        ?.m ?? -1) + 1;
+      ((
+        await this.db.first<{ m: number | null }>(
+          "SELECT MAX(sort_order) AS m FROM accounts",
+        )
+      )?.m ?? -1) + 1;
     await this.db.run(
       `INSERT INTO accounts (id, provider_id, label, region, auth_method, config_json, sort_order, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -69,27 +82,39 @@ export class AccountRepo {
   }
 
   async get(id: string): Promise<Account | null> {
-    const r = await this.db.first<AccountRow>('SELECT * FROM accounts WHERE id = ?', [id]);
+    const r = await this.db.first<AccountRow>(
+      "SELECT * FROM accounts WHERE id = ?",
+      [id],
+    );
     return r ? toAccount(r) : null;
   }
 
   async list(): Promise<Account[]> {
     const rows = await this.db.all<AccountRow>(
-      'SELECT * FROM accounts ORDER BY sort_order, created_at',
+      "SELECT * FROM accounts ORDER BY sort_order, created_at",
     );
     return rows.map(toAccount);
   }
 
   async rename(id: string, label: string): Promise<void> {
-    await this.db.run('UPDATE accounts SET label = ? WHERE id = ?', [label, id]);
+    await this.db.run("UPDATE accounts SET label = ? WHERE id = ?", [
+      label,
+      id,
+    ]);
   }
 
   async setAuthMethod(id: string, method: AuthMethod): Promise<void> {
-    await this.db.run('UPDATE accounts SET auth_method = ? WHERE id = ?', [method, id]);
+    await this.db.run("UPDATE accounts SET auth_method = ? WHERE id = ?", [
+      method,
+      id,
+    ]);
   }
 
-  async setManualConfig(id: string, config: ManualAccountConfig): Promise<void> {
-    await this.db.run('UPDATE accounts SET config_json = ? WHERE id = ?', [
+  async setManualConfig(
+    id: string,
+    config: ManualAccountConfig,
+  ): Promise<void> {
+    await this.db.run("UPDATE accounts SET config_json = ? WHERE id = ?", [
       JSON.stringify(config),
       id,
     ]);
@@ -99,18 +124,24 @@ export class AccountRepo {
   async reorder(ids: string[]): Promise<void> {
     await this.db.transaction(async () => {
       for (let i = 0; i < ids.length; i++) {
-        await this.db.run('UPDATE accounts SET sort_order = ? WHERE id = ?', [i, ids[i]]);
+        await this.db.run("UPDATE accounts SET sort_order = ? WHERE id = ?", [
+          i,
+          ids[i],
+        ]);
       }
     });
   }
 
   /** Updates only the credential's metadata, keeping label, order, history and settings. */
-  async updateAuth(id: string, authMethod: AuthMethod, region?: string): Promise<void> {
-    await this.db.run('UPDATE accounts SET auth_method = ?, region = ? WHERE id = ?', [
-      authMethod,
-      region ?? null,
-      id,
-    ]);
+  async updateAuth(
+    id: string,
+    authMethod: AuthMethod,
+    region?: string,
+  ): Promise<void> {
+    await this.db.run(
+      "UPDATE accounts SET auth_method = ?, region = ? WHERE id = ?",
+      [authMethod, region ?? null, id],
+    );
   }
 
   /**
@@ -129,7 +160,7 @@ export class AccountRepo {
            )`,
         [id, id, id],
       );
-      for (const t of ['manual_state', 'meter_samples', 'snapshots']) {
+      for (const t of ["manual_state", "meter_samples", "snapshots"]) {
         await this.db.run(`DELETE FROM ${t} WHERE account_id = ?`, [id]);
       }
     });
@@ -148,16 +179,18 @@ export class AccountRepo {
         [id, id, id],
       );
       for (const t of [
-        'alert_rules',
-        'manual_state',
-        'meter_samples',
-        'snapshots',
-        'account_health',
+        "alert_rules",
+        "manual_state",
+        "meter_samples",
+        "snapshots",
+        "account_health",
       ]) {
         await this.db.run(`DELETE FROM ${t} WHERE account_id = ?`, [id]);
       }
-      await this.db.run('DELETE FROM settings WHERE key = ?', [`favorite:${id}`]);
-      await this.db.run('DELETE FROM accounts WHERE id = ?', [id]);
+      await this.db.run("DELETE FROM settings WHERE key = ?", [
+        `favorite:${id}`,
+      ]);
+      await this.db.run("DELETE FROM accounts WHERE id = ?", [id]);
     });
   }
 }
@@ -186,38 +219,51 @@ interface SampleRow {
 }
 
 function statusToRow(s: SnapshotStatus): [string, string | null] {
-  return [s.type, s.type === 'error' ? s.message : null];
+  return [s.type, s.type === "error" ? s.message : null];
 }
 
 function rowToStatus(type: string, message: string | null): SnapshotStatus {
-  if (type === 'error') return { type: 'error', message: message ?? '' };
+  if (type === "error") return { type: "error", message: message ?? "" };
   return { type } as SnapshotStatus;
 }
 
-function sampleParts(m: Meter): { value: number; limit: number | null; unit: string | null } {
+function sampleParts(m: Meter): {
+  value: number;
+  limit: number | null;
+  unit: string | null;
+} {
   const k = m.kind;
   switch (k.type) {
-    case 'percent':
-      return { value: k.used, limit: 100, unit: '%' };
-    case 'amount':
+    case "percent":
+      return { value: k.used, limit: 100, unit: "%" };
+    case "amount":
       return { value: k.used, limit: k.limit ?? null, unit: k.unit };
-    case 'balance':
+    case "balance":
       return { value: k.value, limit: null, unit: k.unit };
   }
 }
 
 function rowToMeter(r: SampleRow): Meter {
   let kind: MeterKind;
-  if (r.kind === 'percent') kind = { type: 'percent', used: r.value };
-  else if (r.kind === 'balance') kind = { type: 'balance', value: r.value, unit: r.unit ?? '' };
+  if (r.kind === "percent") kind = { type: "percent", used: r.value };
+  else if (r.kind === "balance")
+    kind = { type: "balance", value: r.value, unit: r.unit ?? "" };
   else
-    kind = { type: 'amount', used: r.value, limit: r.limit_value ?? undefined, unit: r.unit ?? '' };
+    kind = {
+      type: "amount",
+      used: r.value,
+      limit: r.limit_value ?? undefined,
+      unit: r.unit ?? "",
+    };
   return {
     id: r.meter_id,
     label: r.label,
     kind,
-    scope: r.scope_model ? { type: 'model', name: r.scope_model } : { type: 'overall' },
-    resetsAt: r.resets_at == null ? undefined : new Date(r.resets_at).toISOString(),
+    scope: r.scope_model
+      ? { type: "model", name: r.scope_model }
+      : { type: "overall" },
+    resetsAt:
+      r.resets_at == null ? undefined : new Date(r.resets_at).toISOString(),
   };
 }
 
@@ -235,8 +281,15 @@ export class SnapshotRepo {
     const [statusType, statusMsg] = statusToRow(s.status);
     await this.db.transaction(async () => {
       const ins = await this.db.run(
-        'INSERT INTO snapshots (account_id, fetched_at, plan, renews_at, status_type, status_message) VALUES (?, ?, ?, ?, ?, ?)',
-        [s.accountId, at, s.plan ?? null, renewsMs(s.renewsAt), statusType, statusMsg],
+        "INSERT INTO snapshots (account_id, fetched_at, plan, renews_at, status_type, status_message) VALUES (?, ?, ?, ?, ?, ?)",
+        [
+          s.accountId,
+          at,
+          s.plan ?? null,
+          renewsMs(s.renewsAt),
+          statusType,
+          statusMsg,
+        ],
       );
       for (const m of s.meters) {
         const p = sampleParts(m);
@@ -250,7 +303,7 @@ export class SnapshotRepo {
             at,
             m.id,
             m.label,
-            m.scope.type === 'model' ? m.scope.name : null,
+            m.scope.type === "model" ? m.scope.name : null,
             m.kind.type,
             p.value,
             p.limit,
@@ -263,7 +316,10 @@ export class SnapshotRepo {
   }
 
   /** Most recent snapshot that carried data, else the most recent snapshot of any kind. */
-  async latest(accountId: string, providerId: string): Promise<UsageSnapshot | null> {
+  async latest(
+    accountId: string,
+    providerId: string,
+  ): Promise<UsageSnapshot | null> {
     const row =
       (await this.db.first<SnapshotRow>(
         `SELECT s.* FROM snapshots s
@@ -272,19 +328,22 @@ export class SnapshotRepo {
         [accountId],
       )) ??
       (await this.db.first<SnapshotRow>(
-        'SELECT * FROM snapshots WHERE account_id = ? ORDER BY fetched_at DESC, id DESC LIMIT 1',
+        "SELECT * FROM snapshots WHERE account_id = ? ORDER BY fetched_at DESC, id DESC LIMIT 1",
         [accountId],
       ));
     if (!row) return null;
     const samples = await this.db.all<SampleRow>(
-      'SELECT * FROM meter_samples WHERE snapshot_id = ? ORDER BY id',
+      "SELECT * FROM meter_samples WHERE snapshot_id = ? ORDER BY id",
       [row.id],
     );
     return {
       providerId,
       accountId,
       plan: row.plan ?? undefined,
-      renewsAt: row.renews_at == null ? undefined : new Date(row.renews_at).toISOString(),
+      renewsAt:
+        row.renews_at == null
+          ? undefined
+          : new Date(row.renews_at).toISOString(),
       fetchedAt: new Date(row.fetched_at).toISOString(),
       meters: samples.map(rowToMeter),
       status: rowToStatus(row.status_type, row.status_message),
@@ -296,11 +355,14 @@ export class SnapshotRepo {
    * keys (`id` or `id:model`). A sample belongs to the cycle when its reset time is within ten
    * minutes of the current one (providers that report "seconds until reset" drift slightly).
    */
-  async meterHistory(accountId: string, meter: Meter): Promise<{ at: number; value: number }[]> {
+  async meterHistory(
+    accountId: string,
+    meter: Meter,
+  ): Promise<{ at: number; value: number }[]> {
     const reset = meter.resetsAt ? Date.parse(meter.resetsAt) : null;
-    const model = meter.scope.type === 'model' ? meter.scope.name : null;
+    const model = meter.scope.type === "model" ? meter.scope.name : null;
     const rows = await this.db.all<SampleRow & { fetched_at: number }>(
-      'SELECT * FROM meter_samples WHERE account_id = ? AND meter_id = ? AND fetched_at >= ? ORDER BY fetched_at',
+      "SELECT * FROM meter_samples WHERE account_id = ? AND meter_id = ? AND fetched_at >= ? ORDER BY fetched_at",
       [accountId, meter.id, (reset ?? Date.now()) - 35 * DAY],
     );
     return rows
@@ -308,10 +370,12 @@ export class SnapshotRepo {
         (row) =>
           row.scope_model === model &&
           row.kind === meter.kind.type &&
-          row.unit === (meter.kind.type === 'percent' ? '%' : meter.kind.unit) &&
+          row.unit ===
+            (meter.kind.type === "percent" ? "%" : meter.kind.unit) &&
           (reset === null
             ? row.resets_at === null
-            : row.resets_at !== null && Math.abs(row.resets_at - reset) <= 10 * 60_000),
+            : row.resets_at !== null &&
+              Math.abs(row.resets_at - reset) <= 10 * 60_000),
       )
       .map((row) => ({ at: row.fetched_at, value: row.value }));
   }
@@ -323,26 +387,30 @@ export class SnapshotRepo {
     const out: Record<string, { at: number; used: number }[]> = {};
     const withReset = current.filter((m) => m.resetsAt);
     if (withReset.length === 0) return out;
-    const earliest = Math.min(...withReset.map((m) => Date.parse(m.resetsAt!) - 35 * 86_400_000));
-    const rows = await this.db.all<SampleRow & { fetched_at: number }>(
+    const earliest = Math.min(
+      ...withReset.map((m) => Date.parse(m.resetsAt!) - 35 * 86_400_000),
+    );
+    const rows = await this.db.all<
+      SampleRow & { fetched_at: number; resets_at: number }
+    >(
       `SELECT * FROM meter_samples
         WHERE account_id = ? AND resets_at IS NOT NULL AND fetched_at >= ?
         ORDER BY fetched_at`,
       [accountId, earliest],
     );
     for (const m of withReset) {
-      const key = `${m.id}${m.scope.type === 'model' ? `:${m.scope.name}` : ''}`;
+      const key = `${m.id}${m.scope.type === "model" ? `:${m.scope.name}` : ""}`;
       const reset = Date.parse(m.resetsAt!);
-      const model = m.scope.type === 'model' ? m.scope.name : null;
+      const model = m.scope.type === "model" ? m.scope.name : null;
       out[key] = rows
         .filter(
           (r) =>
             r.meter_id === m.id &&
             (r.scope_model ?? null) === model &&
-            Math.abs((r.resets_at ?? 0) - reset) <= 10 * 60_000,
+            Math.abs(r.resets_at - reset) <= 10 * 60_000,
         )
         .map((r) => {
-          const limit = r.kind === 'percent' ? 100 : r.limit_value;
+          const limit = r.kind === "percent" ? 100 : r.limit_value;
           return { at: r.fetched_at, used: limit ? r.value / limit : NaN };
         })
         .filter((p) => Number.isFinite(p.used));
@@ -351,8 +419,9 @@ export class SnapshotRepo {
   }
 
   /**
-   * Values over the last `days` for meters whose history can be burned down: balances and
-   * unlimited spend meters. Keyed like alert meter keys, oldest first.
+   * Values over the `days` ending at `nowMs` (the current reading's observation time) for balances
+   * and unlimited spend meters. Only the same kind, unit and scope belong to a meter's history.
+   * Keyed like alert meter keys, oldest first.
    */
   async recentMeterSamples(
     accountId: string,
@@ -361,22 +430,38 @@ export class SnapshotRepo {
     nowMs = Date.now(),
   ): Promise<Record<string, { at: number; value: number }[]>> {
     const targets = meters.filter(
-      (m) => m.kind.type === 'balance' || (m.kind.type === 'amount' && m.kind.limit === undefined),
+      (m) =>
+        m.kind.type === "balance" ||
+        (m.kind.type === "amount" && m.kind.limit === undefined),
     );
-    if (targets.length === 0) return {};
+    const cutoff = nowMs - days * DAY;
+    if (
+      targets.length === 0 ||
+      !Number.isFinite(new Date(nowMs).getTime()) ||
+      !Number.isFinite(cutoff) ||
+      days < 0
+    ) {
+      return {};
+    }
     const rows = await this.db.all<SampleRow & { fetched_at: number }>(
       `SELECT * FROM meter_samples
-        WHERE account_id = ? AND fetched_at >= ?
+        WHERE account_id = ? AND fetched_at >= ? AND fetched_at <= ?
         ORDER BY fetched_at ASC`,
-      [accountId, nowMs - days * DAY],
+      [accountId, cutoff, nowMs],
     );
     const out: Record<string, { at: number; value: number }[]> = {};
     for (const m of targets) {
-      const key = `${m.id}${m.scope.type === 'model' ? `:${m.scope.name}` : ''}`;
-      const model = m.scope.type === 'model' ? m.scope.name : null;
+      const key = `${m.id}${m.scope.type === "model" ? `:${m.scope.name}` : ""}`;
+      const model = m.scope.type === "model" ? m.scope.name : null;
+      const unit = sampleParts(m).unit;
       out[key] = rows
         .filter(
-          (r) => r.meter_id === m.id && (r.scope_model ?? null) === model && r.kind === m.kind.type,
+          (r) =>
+            r.meter_id === m.id &&
+            (r.scope_model ?? null) === model &&
+            r.kind === m.kind.type &&
+            r.unit === unit &&
+            (m.kind.type !== "amount" || r.limit_value === null),
         )
         .map((r) => ({ at: r.fetched_at, value: r.value }));
     }
@@ -387,7 +472,9 @@ export class SnapshotRepo {
    * Retention: samples older than 90 days are reduced to one per (account, meter, scope, hour);
    * snapshot rows left without samples are removed. Recent data is untouched.
    */
-  async prune(nowMs: number): Promise<{ samplesDeleted: number; snapshotsDeleted: number }> {
+  async prune(
+    nowMs: number,
+  ): Promise<{ samplesDeleted: number; snapshotsDeleted: number }> {
     const cut = nowMs - RAW_RETENTION_MS;
     return this.db.transaction(async () => {
       const s = await this.db.run(
@@ -422,8 +509,12 @@ export class ManualStateRepo {
   constructor(private db: SqlDriver) {}
 
   async get(accountId: string): Promise<ManualState> {
-    const rows = await this.db.all<{ meter_id: string; used: number; recorded_at: number }>(
-      'SELECT meter_id, used, recorded_at FROM manual_state WHERE account_id = ?',
+    const rows = await this.db.all<{
+      meter_id: string;
+      used: number;
+      recorded_at: number;
+    }>(
+      "SELECT meter_id, used, recorded_at FROM manual_state WHERE account_id = ?",
       [accountId],
     );
     return Object.fromEntries(
@@ -434,7 +525,12 @@ export class ManualStateRepo {
     );
   }
 
-  async set(accountId: string, meterId: string, used: number, recordedAt: string): Promise<void> {
+  async set(
+    accountId: string,
+    meterId: string,
+    used: number,
+    recordedAt: string,
+  ): Promise<void> {
     await this.db.run(
       `INSERT INTO manual_state (account_id, meter_id, used, recorded_at) VALUES (?, ?, ?, ?)
        ON CONFLICT(account_id, meter_id) DO UPDATE SET used = excluded.used, recorded_at = excluded.recorded_at`,
@@ -446,15 +542,15 @@ export class ManualStateRepo {
 // ---------------- alerts ----------------
 
 export type AlertKind =
-  | 'usage-over'
-  | 'auth-expired'
-  | 'window-reset'
-  | 'renewal-soon'
-  | 'early-reset'
-  | 'balance-low'
-  | 'spend-over'
-  | 'pace-exhaust'
-  | 'global-reset';
+  | "usage-over"
+  | "auth-expired"
+  | "window-reset"
+  | "renewal-soon"
+  | "early-reset"
+  | "balance-low"
+  | "spend-over"
+  | "pace-exhaust"
+  | "global-reset";
 
 export interface AlertRule {
   id: string;
@@ -486,14 +582,25 @@ export class AlertRepo {
        VALUES (?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET meter_id = excluded.meter_id, scope_model = excluded.scope_model,
          kind = excluded.kind, threshold = excluded.threshold, enabled = excluded.enabled`,
-      [r.id, r.accountId, r.meterId, r.model ?? null, r.kind, r.threshold, r.enabled ? 1 : 0],
+      [
+        r.id,
+        r.accountId,
+        r.meterId,
+        r.model ?? null,
+        r.kind,
+        r.threshold,
+        r.enabled ? 1 : 0,
+      ],
     );
   }
 
   async rules(accountId?: string): Promise<AlertRule[]> {
     const rows = accountId
-      ? await this.db.all<RuleRow>('SELECT * FROM alert_rules WHERE account_id = ?', [accountId])
-      : await this.db.all<RuleRow>('SELECT * FROM alert_rules');
+      ? await this.db.all<RuleRow>(
+          "SELECT * FROM alert_rules WHERE account_id = ?",
+          [accountId],
+        )
+      : await this.db.all<RuleRow>("SELECT * FROM alert_rules");
     return rows.map((r) => ({
       id: r.id,
       accountId: r.account_id,
@@ -507,15 +614,19 @@ export class AlertRepo {
 
   async deleteRule(id: string): Promise<void> {
     await this.db.transaction(async () => {
-      await this.db.run('DELETE FROM alert_state WHERE rule_id = ?', [id]);
-      await this.db.run('DELETE FROM alert_rules WHERE id = ?', [id]);
+      await this.db.run("DELETE FROM alert_state WHERE rule_id = ?", [id]);
+      await this.db.run("DELETE FROM alert_rules WHERE id = ?", [id]);
     });
   }
 
   /** Records that a rule fired for this reset cycle. Returns true only the first time. */
-  async markFired(ruleId: string, cycleKey: string, nowMs: number): Promise<boolean> {
+  async markFired(
+    ruleId: string,
+    cycleKey: string,
+    nowMs: number,
+  ): Promise<boolean> {
     const r = await this.db.run(
-      'INSERT OR IGNORE INTO alert_state (rule_id, cycle_key, fired_at) VALUES (?, ?, ?)',
+      "INSERT OR IGNORE INTO alert_state (rule_id, cycle_key, fired_at) VALUES (?, ?, ?)",
       [ruleId, cycleKey, nowMs],
     );
     return r.changes === 1;
@@ -523,24 +634,28 @@ export class AlertRepo {
 
   async hasFired(ruleId: string, cycleKey: string): Promise<boolean> {
     return (
-      (await this.db.first('SELECT 1 AS x FROM alert_state WHERE rule_id = ? AND cycle_key = ?', [
-        ruleId,
-        cycleKey,
-      ])) !== null
+      (await this.db.first(
+        "SELECT 1 AS x FROM alert_state WHERE rule_id = ? AND cycle_key = ?",
+        [ruleId, cycleKey],
+      )) !== null
     );
   }
 
   /** Forgets one firing record so the same cycle can alert again after usage drops below threshold. */
   async clearFired(ruleId: string, cycleKey: string): Promise<void> {
-    await this.db.run('DELETE FROM alert_state WHERE rule_id = ? AND cycle_key = ?', [
-      ruleId,
-      cycleKey,
-    ]);
+    await this.db.run(
+      "DELETE FROM alert_state WHERE rule_id = ? AND cycle_key = ?",
+      [ruleId, cycleKey],
+    );
   }
 
   /** Cycles older than the cutoff can never match again. */
   async pruneState(olderThanMs: number): Promise<number> {
-    return (await this.db.run('DELETE FROM alert_state WHERE fired_at < ?', [olderThanMs])).changes;
+    return (
+      await this.db.run("DELETE FROM alert_state WHERE fired_at < ?", [
+        olderThanMs,
+      ])
+    ).changes;
   }
 }
 
@@ -587,9 +702,10 @@ export class HealthRepo {
   constructor(private db: SqlDriver) {}
 
   async get(accountId: string): Promise<Health | null> {
-    const r = await this.db.first<HealthRow>('SELECT * FROM account_health WHERE account_id = ?', [
-      accountId,
-    ]);
+    const r = await this.db.first<HealthRow>(
+      "SELECT * FROM account_health WHERE account_id = ?",
+      [accountId],
+    );
     return r ? rowToHealth(r) : null;
   }
 
@@ -599,7 +715,7 @@ export class HealthRepo {
     for (let i = 0; i < ids.length; i += READ_BATCH_SIZE) {
       const batch = ids.slice(i, i + READ_BATCH_SIZE);
       const rows = await this.db.all<HealthRow>(
-        `SELECT * FROM account_health WHERE account_id IN (${batch.map(() => '?').join(',')})`,
+        `SELECT * FROM account_health WHERE account_id IN (${batch.map(() => "?").join(",")})`,
         batch,
       );
       for (const row of rows) out.set(row.account_id, rowToHealth(row));
@@ -657,14 +773,18 @@ export class SettingsRepo {
 
   async get(key: string): Promise<string | null> {
     return (
-      (await this.db.first<{ value: string }>('SELECT value FROM settings WHERE key = ?', [key]))
-        ?.value ?? null
+      (
+        await this.db.first<{ value: string }>(
+          "SELECT value FROM settings WHERE key = ?",
+          [key],
+        )
+      )?.value ?? null
     );
   }
 
   async set(key: string, value: string): Promise<void> {
     await this.db.run(
-      'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+      "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
       [key, value],
     );
   }
@@ -685,7 +805,7 @@ export class SettingsRepo {
     for (let i = 0; i < uniqueKeys.length; i += READ_BATCH_SIZE) {
       const batch = uniqueKeys.slice(i, i + READ_BATCH_SIZE);
       const rows = await this.db.all<{ key: string; value: string }>(
-        `SELECT key, value FROM settings WHERE key IN (${batch.map(() => '?').join(',')})`,
+        `SELECT key, value FROM settings WHERE key IN (${batch.map(() => "?").join(",")})`,
         batch,
       );
       for (const row of rows) {

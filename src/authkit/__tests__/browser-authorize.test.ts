@@ -159,6 +159,14 @@ describe('callback validation', () => {
 
   it('rejects a mismatched state, a denial and repeated or missing parameters', () => {
     expect(
+      failureCode(() => readCallbackCode(callback({ code: 'c', state: '' }), 'codex', STATE)),
+    ).toBe('state-mismatch');
+    expect(
+      failureCode(() =>
+        readCallbackCode(callback({ code: 'c' }) + '&state=second', 'codex', STATE),
+      ),
+    ).toBe('rejected');
+    expect(
       failureCode(() => readCallbackCode(callback({ code: 'c', state: 'other' }), 'codex', STATE)),
     ).toBe('state-mismatch');
     expect(
@@ -175,6 +183,43 @@ describe('callback validation', () => {
 });
 
 describe('browser authorization session', () => {
+  it('stops retrying ports after the authorization window has expired', async () => {
+    const h = harness();
+    let now = 0;
+    await expect(
+      startBrowserAuthorization(codexInput({ timeoutMs: 1 }), {
+        ...h.deps,
+        now: () => now++,
+        startLoopback: async () => {
+          throw new LoopbackPortError();
+        },
+      }),
+    ).rejects.toMatchObject({ code: 'port-unavailable' });
+  });
+
+  it('ignores listener-stop errors and cancels a waiting browser through its abort signal', async () => {
+    const h = harness({ sessionNever: true });
+    const session = await startBrowserAuthorization(codexInput(), {
+      ...h.deps,
+      stopLoopback: async () => {
+        throw new Error('already stopped');
+      },
+    });
+    const controller = new AbortController();
+    const pending = session.authorize(controller.signal);
+    const rejected = expect(pending).rejects.toMatchObject({ code: 'cancelled' });
+    controller.abort();
+    await rejected;
+    expect(h.dismissals).toBe(1);
+  });
+
+  it('rejects an already-expired session before opening its browser', async () => {
+    const h = harness();
+    const session = await startBrowserAuthorization(codexInput(), h.deps);
+    h.clock.now = session.expiresAt;
+    await expect(session.authorize()).rejects.toMatchObject({ code: 'expired' });
+    expect(h.opened).toEqual([]);
+  });
   it('binds the loopback port before the browser opens, with a PKCE challenge and a private verifier', async () => {
     const h = harness();
     const session = await startBrowserAuthorization(codexInput(), h.deps);
@@ -360,6 +405,15 @@ describe('Android auth session', () => {
     await expect(openAuthSessionAndroid('https://auth', REDIRECT, a.deps)).resolves.toEqual({
       type: 'success',
       url: `${REDIRECT}?code=c`,
+    });
+    expect(a.removed()).toBe(true);
+  });
+
+  it('retains a callback already caught before the browser closes', async () => {
+    const a = android({ type: 'dismiss' }, undefined, REDIRECT + '?code=early');
+    await expect(openAuthSessionAndroid('https://auth', REDIRECT, a.deps)).resolves.toEqual({
+      type: 'success',
+      url: REDIRECT + '?code=early',
     });
     expect(a.removed()).toBe(true);
   });

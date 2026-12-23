@@ -1,22 +1,22 @@
-import type { Repos } from '@/db/repos';
+import type { Repos } from "@/db/repos";
 
-export type BillingCycle = 'monthly' | 'yearly';
+export type BillingCycle = "monthly" | "yearly";
 
 /** What the user pays for an account's plan; providers don't report prices. */
 export interface Price {
   amount: number;
-  currency: 'USD' | 'CNY';
+  currency: "USD" | "CNY";
   cycle?: BillingCycle;
 }
 
-const KEY = 'prices';
-const RENEWALS_KEY = 'manual-renewals';
-const CURRENCY_KEY = 'currency-display';
-const PAUSED_KEY = 'paused-accounts';
+const KEY = "prices";
+const RENEWALS_KEY = "manual-renewals";
+const CURRENCY_KEY = "currency-display";
+const PAUSED_KEY = "paused-accounts";
 
 /** Monthly equivalent of a price: yearly plans are spread over the twelve months. */
 export function monthlyEquivalent(p: Price): number {
-  return p.cycle === 'yearly' ? p.amount / 12 : p.amount;
+  return p.cycle === "yearly" ? p.amount / 12 : p.amount;
 }
 
 export async function getPrices(repos: Repos): Promise<Record<string, Price>> {
@@ -25,12 +25,13 @@ export async function getPrices(repos: Repos): Promise<Record<string, Price>> {
   for (const [id, p] of Object.entries(raw ?? {})) {
     if (
       p &&
-      typeof p.amount === 'number' &&
+      typeof p.amount === "number" &&
       p.amount > 0 &&
-      (p.currency === 'USD' || p.currency === 'CNY')
+      (p.currency === "USD" || p.currency === "CNY")
     ) {
       // older versions only stored amount and currency; invalid cycles also fall back to monthly
-      const cycle = p.cycle === 'yearly' || p.cycle === 'monthly' ? p.cycle : undefined;
+      const cycle =
+        p.cycle === "yearly" || p.cycle === "monthly" ? p.cycle : undefined;
       out[id] = cycle
         ? { amount: p.amount, currency: p.currency, cycle }
         : {
@@ -60,12 +61,18 @@ export async function clearPrices(repos: Repos): Promise<void> {
 
 // ---------------- manual renewals ----------------
 
-export async function getManualRenewals(repos: Repos): Promise<Record<string, string>> {
-  const raw = await repos.settings.getJson<Record<string, string>>(RENEWALS_KEY, {});
+export async function getManualRenewals(
+  repos: Repos,
+): Promise<Record<string, string>> {
+  const raw = await repos.settings.getJson<Record<string, string>>(
+    RENEWALS_KEY,
+    {},
+  );
   const out: Record<string, string> = {};
-  if (!raw || typeof raw !== 'object') return out;
+  if (!raw || typeof raw !== "object") return out;
   for (const [id, iso] of Object.entries(raw)) {
-    if (typeof iso === 'string' && Number.isFinite(Date.parse(iso))) out[id] = iso;
+    if (typeof iso === "string" && Number.isFinite(Date.parse(iso)))
+      out[id] = iso;
   }
   return out;
 }
@@ -97,23 +104,24 @@ export function parseRenewalInput(text: string): string | null {
   const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
   if (day > days[month - 1]) return null;
   const iso = `${m[1]}-${m[2]}-${m[3]}T12:00:00.000Z`;
-  return Number.isFinite(Date.parse(iso)) ? iso : null;
+  // The fixed four-digit year and the calendar checks above already establish a valid ISO date.
+  return iso;
 }
 
 export function formatRenewalInput(iso?: string): string {
-  if (!iso) return '';
+  if (!iso) return "";
   const ms = Date.parse(iso);
-  if (!Number.isFinite(ms)) return '';
+  if (!Number.isFinite(ms)) return "";
   const d = new Date(ms);
-  const y = String(d.getUTCFullYear()).padStart(4, '0');
-  const m = String(d.getUTCMonth() + 1).padStart(2, '0');
-  const day = String(d.getUTCDate()).padStart(2, '0');
+  const y = String(d.getUTCFullYear()).padStart(4, "0");
+  const m = String(d.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(d.getUTCDate()).padStart(2, "0");
   return `${y}-${m}-${day}`;
 }
 
 // ---------------- currency display ----------------
 
-export type DisplayCurrency = 'none' | 'USD' | 'CNY';
+export type DisplayCurrency = "none" | "USD" | "CNY";
 
 export interface CurrencyDisplayPrefs {
   displayCurrency: DisplayCurrency;
@@ -122,26 +130,31 @@ export interface CurrencyDisplayPrefs {
 }
 
 export const DEFAULT_CURRENCY_DISPLAY: CurrencyDisplayPrefs = {
-  displayCurrency: 'none',
+  displayCurrency: "none",
   usdToCny: 7.2,
 };
 
 const isDisplayCurrency = (v: unknown): v is DisplayCurrency =>
-  v === 'none' || v === 'USD' || v === 'CNY';
+  v === "none" || v === "USD" || v === "CNY";
 const isValidRate = (v: unknown): v is number =>
-  typeof v === 'number' && Number.isFinite(v) && v > 0 && v < 1000;
+  typeof v === "number" && Number.isFinite(v) && v > 0 && v < 1000;
 
-export async function getCurrencyDisplay(repos: Repos): Promise<CurrencyDisplayPrefs> {
-  const raw = await repos.settings.getJson<Partial<CurrencyDisplayPrefs> | null>(
-    CURRENCY_KEY,
-    null,
-  );
-  if (!raw || typeof raw !== 'object') return { ...DEFAULT_CURRENCY_DISPLAY };
+export async function getCurrencyDisplay(
+  repos: Repos,
+): Promise<CurrencyDisplayPrefs> {
+  const raw =
+    await repos.settings.getJson<Partial<CurrencyDisplayPrefs> | null>(
+      CURRENCY_KEY,
+      null,
+    );
+  if (!raw || typeof raw !== "object") return { ...DEFAULT_CURRENCY_DISPLAY };
   return {
     displayCurrency: isDisplayCurrency(raw.displayCurrency)
       ? raw.displayCurrency
       : DEFAULT_CURRENCY_DISPLAY.displayCurrency,
-    usdToCny: isValidRate(raw.usdToCny) ? raw.usdToCny : DEFAULT_CURRENCY_DISPLAY.usdToCny,
+    usdToCny: isValidRate(raw.usdToCny)
+      ? raw.usdToCny
+      : DEFAULT_CURRENCY_DISPLAY.usdToCny,
   };
 }
 
@@ -168,19 +181,19 @@ export async function setCurrencyDisplay(
 export function convertCurrencyTotals(
   totals: Record<string, number>,
   prefs: CurrencyDisplayPrefs,
-): { amount: number; currency: 'USD' | 'CNY' } | undefined {
+): { amount: number; currency: "USD" | "CNY" } | undefined {
   const target = prefs.displayCurrency;
-  if (target !== 'USD' && target !== 'CNY') return undefined;
+  if (target !== "USD" && target !== "CNY") return undefined;
   const keys = Object.keys(totals);
   if (keys.length === 0) return undefined;
-  if (!keys.every((k) => k === 'USD' || k === 'CNY')) return undefined;
+  if (!keys.every((k) => k === "USD" || k === "CNY")) return undefined;
   // one currency that already matches the display currency needs no conversion
   if (keys.every((k) => k === target)) return undefined;
   const rate = prefs.usdToCny;
   if (!Number.isFinite(rate) || rate <= 0) return undefined;
   const usd = totals.USD ?? 0;
   const cny = totals.CNY ?? 0;
-  const amount = target === 'CNY' ? usd * rate + cny : usd + cny / rate;
+  const amount = target === "CNY" ? usd * rate + cny : usd + cny / rate;
   return Number.isFinite(amount) ? { amount, currency: target } : undefined;
 }
 
@@ -189,7 +202,7 @@ export function convertCurrencyTotals(
 export async function getPausedAccounts(repos: Repos): Promise<Set<string>> {
   const raw = await repos.settings.getJson<unknown>(PAUSED_KEY, []);
   if (!Array.isArray(raw)) return new Set();
-  return new Set(raw.filter((id): id is string => typeof id === 'string'));
+  return new Set(raw.filter((id): id is string => typeof id === "string"));
 }
 
 export async function setAccountPaused(

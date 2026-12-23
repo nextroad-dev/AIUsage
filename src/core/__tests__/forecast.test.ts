@@ -181,6 +181,90 @@ describe('forecastBalanceBurn', () => {
     expect(s?.unit).toBe('USD');
   });
 
+  it.each([
+    {
+      name: 'balances',
+      meter: balance(40),
+      samples: [
+        { at: at(48), value: 60 },
+        { at: at(24), value: 50 },
+      ],
+      trailing: { dailyAvg: 10, daysLeft: 4, unit: 'USD' },
+    },
+    {
+      name: 'unlimited spend',
+      meter: spend(20),
+      samples: [
+        { at: at(48), value: 0 },
+        { at: at(24), value: 10 },
+      ],
+      trailing: { dailyAvg: 10, unit: 'USD' },
+    },
+  ])('anchors $name to the observation, not the display time', ({ meter, samples, trailing }) => {
+    const fresh = forecastBalanceBurn(meter, samples, NOW_LOCAL);
+    expect(fresh).toEqual({ todayBurn: 10, ...trailing });
+    expect(forecastBalanceBurn(meter, samples, NOW_LOCAL, NOW_LOCAL + H)).toEqual(fresh);
+    expect(forecastBalanceBurn(meter, samples, NOW_LOCAL, NOW_LOCAL + 30 * 24 * H)).toEqual(
+      trailing,
+    );
+    // An unusable display clock cannot invent a new observation or label old spend as today's.
+    expect(forecastBalanceBurn(meter, samples, NOW_LOCAL, NaN)).toEqual(trailing);
+  });
+
+  it('does not turn a short observed span into a daily average while offline', () => {
+    expect(
+      forecastBalanceBurn(
+        balance(10),
+        [{ at: at(2), value: 12 }],
+        NOW_LOCAL,
+        NOW_LOCAL + 30 * 24 * H,
+      ),
+    ).toBeUndefined();
+  });
+
+  it('uses the current reading only once and ignores later samples', () => {
+    expect(
+      forecastBalanceBurn(
+        balance(10),
+        [
+          { at: at(24), value: 20 },
+          { at: NOW_LOCAL, value: 1_000 },
+          { at: NOW_LOCAL + 24 * H, value: 0 },
+        ],
+        NOW_LOCAL,
+      ),
+    ).toEqual({ todayBurn: 10, dailyAvg: 10, daysLeft: 1, unit: 'USD' });
+  });
+
+  it.each([NaN, Infinity, -Infinity, Number.MAX_VALUE])(
+    'returns no burn for an invalid observation time (%s)',
+    (observedAt) => {
+      expect(
+        forecastBalanceBurn(balance(10), [{ at: at(24), value: 20 }], observedAt),
+      ).toBeUndefined();
+    },
+  );
+
+  it('ignores invalid sample times and values without corrupting the measured span', () => {
+    expect(
+      forecastBalanceBurn(
+        balance(10),
+        [
+          { at: NaN, value: 100 },
+          { at: Infinity, value: 100 },
+          { at: -Infinity, value: 100 },
+          { at: -Number.MAX_VALUE, value: 100 },
+          { at: at(48), value: NaN },
+          { at: at(36), value: Infinity },
+          { at: at(24), value: 20 },
+        ],
+        NOW_LOCAL,
+      ),
+    ).toEqual({ todayBurn: 10, dailyAvg: 10, daysLeft: 1, unit: 'USD' });
+    expect(forecastBalanceBurn(balance(NaN), [], NOW_LOCAL)).toBeUndefined();
+    expect(forecastBalanceBurn(spend(Infinity), [], NOW_LOCAL)).toBeUndefined();
+  });
+
   it('returns undefined without a meaningful burn and for other meter kinds', () => {
     expect(forecastBalanceBurn(balance(10), [{ at: at(24), value: 5 }], NOW_LOCAL)).toBeUndefined();
     expect(forecastBalanceBurn(balance(10), [{ at: at(24), value: 10 }], NOW_LOCAL)).toBeUndefined();

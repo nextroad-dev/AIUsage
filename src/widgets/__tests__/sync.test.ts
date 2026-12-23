@@ -23,7 +23,7 @@ const pct = (id: string, used: number, resetInH?: number): Meter => ({
   resetsAt: resetInH === undefined ? undefined : new Date(NOW + resetInH * H).toISOString(),
 });
 
-const view = (id: string, meters: Meter[]): AccountView => ({
+const view = (id: string, meters: Meter[], extra: Partial<AccountView> = {}): AccountView => ({
   account: {
     id,
     providerId: 'codex',
@@ -41,6 +41,7 @@ const view = (id: string, meters: Meter[]): AccountView => ({
   },
   health: null,
   source: 'auto',
+  ...extra,
 });
 
 describe('widget data', () => {
@@ -55,6 +56,13 @@ describe('widget data', () => {
       ['5h', 0.9],
       ['Week', 0.3],
     ]);
+    expect(p.accounts[0]).toMatchObject({
+      observedAt: NOW,
+      freshness: 'fresh',
+      staleAt: NOW + 6 * H + 1,
+      lastReadText: expect.stringMatching(/^Read \d{1,2}\/\d{1,2} \d{2}:\d{2}$/),
+      freshnessText: '',
+    });
   });
 
   it('leaves paused accounts out of the widget', () => {
@@ -77,12 +85,73 @@ describe('widget data', () => {
     expect(zh.accounts[0].meters[0]).toMatchObject({ used: 0.9, due: true });
   });
 
+  it('keeps each old/failed observation when another account refreshes successfully', () => {
+    const old = view('old', [pct('weekly', 70)], {
+      health: { accountId: 'old', failures: 0, statusType: 'ok', lastSuccessAt: NOW },
+    });
+    old.snapshot!.fetchedAt = new Date(NOW - 7 * H).toISOString();
+    const failed = view('failed', [pct('session', 90, -1)], {
+      health: {
+        accountId: 'failed',
+        failures: 1,
+        statusType: 'error',
+        lastAttemptAt: NOW,
+        lastSuccessAt: NOW - H,
+      },
+    });
+    failed.snapshot!.fetchedAt = new Date(NOW - H).toISOString();
+    const success = view('success', [pct('weekly', 20)]);
+    const before = widgetProps([old, failed, success], NOW);
+
+    success.snapshot!.fetchedAt = new Date(NOW + 2 * H).toISOString();
+    const after = widgetProps([old, failed, success], NOW + 2 * H);
+    for (const name of ['old', 'failed']) {
+      const previous = before.accounts.find((a) => a.name === name)!;
+      expect(after.accounts.find((a) => a.name === name)).toEqual(previous);
+    }
+    expect(after.accounts.find((a) => a.name === 'old')).toMatchObject({
+      observedAt: NOW - 7 * H,
+      freshness: 'stale',
+      freshnessText: 'Old data',
+      meters: [{ used: 0.7 }],
+    });
+    expect(after.accounts.find((a) => a.name === 'failed')).toMatchObject({
+      observedAt: NOW - H,
+      freshness: 'failed',
+      freshnessText: 'Refresh failed',
+      meters: [{ used: 0.9, due: true }],
+    });
+    expect(after.accounts.find((a) => a.name === 'success')).toMatchObject({
+      observedAt: NOW + 2 * H,
+      freshness: 'fresh',
+    });
+  });
+
+  it('does not invent an observation time for a snapshot with an invalid date', () => {
+    const unknown = view('unknown', [pct('weekly', 60)]);
+    unknown.snapshot!.fetchedAt = 'invalid';
+    const account = widgetProps([unknown], NOW).accounts[0];
+    expect(account).toMatchObject({
+      freshness: 'missing',
+      freshnessText: 'Read time unknown',
+      lastReadText: '',
+      meters: [{ used: 0.6 }],
+    });
+    expect(account.observedAt).toBeUndefined();
+    expect(account.staleAt).toBeUndefined();
+  });
+
   it('adds a timeline entry at each reset without fabricating fresh 0%', () => {
     const entries = widgetTimeline(
       [view('busy', [pct('session', 90, 2), pct('weekly', 30, 50)])],
       NOW,
     );
-    expect(entries.map((e) => e.date.getTime())).toEqual([NOW, NOW + 2 * H, NOW + 50 * H]);
+    expect(entries.map((e) => e.date.getTime())).toEqual([
+      NOW,
+      NOW + 2 * H,
+      NOW + 6 * H + 1,
+      NOW + 50 * H,
+    ]);
     expect(entries[0].props.accounts[0].meters.every((m) => !m.due)).toBe(true);
 
     const afterFirst = entries[1].props.accounts[0].meters;
@@ -91,9 +160,58 @@ describe('widget data', () => {
     expect(afterFirst.find((m) => m.short === 'Week')).toMatchObject({ used: 0.3 });
     expect(afterFirst.find((m) => m.short === 'Week')?.due).toBeUndefined();
 
-    const afterBoth = entries[2].props.accounts[0].meters;
+    expect(entries[2].props.accounts[0]).toMatchObject({
+      freshness: 'stale',
+      freshnessText: 'Old data',
+      observedAt: NOW,
+    });
+
+    const afterBoth = entries[3].props.accounts[0].meters;
     expect(afterBoth.find((m) => m.short === '5h')).toMatchObject({ used: 0.9, due: true });
     expect(afterBoth.find((m) => m.short === 'Week')).toMatchObject({ used: 0.3, due: true });
+    expect(entries.every((e) => e.props.accounts[0].observedAt === NOW)).toBe(true);
+  });
+
+  it('marks stale just after six hours and deduplicates a simultaneous reset boundary', () => {
+    const meter = { ...pct('session', 90), resetsAt: new Date(NOW + H + 1).toISOString() };
+    const account = view('busy', [meter]);
+    account.snapshot!.fetchedAt = new Date(NOW - 5 * H).toISOString();
+    expect(widgetProps([account], NOW + H).accounts[0].freshness).toBe('fresh');
+    const entries = widgetTimeline([account], NOW);
+    expect(entries.map((e) => e.date.getTime())).toEqual([NOW, NOW + H + 1]);
+    expect(entries[1].props.accounts[0]).toMatchObject({
+      observedAt: NOW - 5 * H,
+      freshness: 'stale',
+      meters: [{ used: 0.9, due: true }],
+    });
+    expect(widgetTimeline([account], NOW + H + 1).map((e) => e.date.getTime())).toEqual([
+      NOW + H + 1,
+    ]);
+  });
+
+  it('keeps every shown account age boundary alongside all six meter resets', () => {
+    const accounts = [1, 2, 3].map((hoursOld) => {
+      const account = view(`account-${hoursOld}`, [
+        pct('session', 90, hoursOld / 10),
+        pct('weekly', 30, hoursOld / 10 + 0.05),
+      ]);
+      account.snapshot!.fetchedAt = new Date(NOW - hoursOld * H).toISOString();
+      return account;
+    });
+    const entries = widgetTimeline(accounts, NOW);
+    expect(entries).toHaveLength(10);
+    for (const hoursOld of [1, 2, 3]) {
+      const at = NOW + (6 - hoursOld) * H + 1;
+      expect(entries.find((e) => e.date.getTime() === at)?.props.accounts).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            name: `account-${hoursOld}`,
+            observedAt: NOW - hoursOld * H,
+            freshness: 'stale',
+          }),
+        ]),
+      );
+    }
   });
 });
 

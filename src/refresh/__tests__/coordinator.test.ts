@@ -8,7 +8,9 @@ import {
   resetCoordinatorForTests,
   runAccountRefreshCycle,
   runRefreshCycle,
+  subscribeLateRefreshCompletion,
   type CycleDeps,
+  type LateRefreshCompletion,
 } from '@/refresh/coordinator';
 import type { AccountView } from '@/data/summary';
 import { fakeFetch, NOW } from '@/test-utils/fetch';
@@ -270,6 +272,75 @@ describe('runRefreshCycle', () => {
     // after the real work finished, a fresh cycle is allowed again
     s.deps.fetch = fakeFetch({ [POE]: { json: { current_point_balance: 2 } } }).fetch;
     expect((await runRefreshCycle(s.deps, { force: true })).timedOut).toBe(false);
+  });
+
+  it('publishes the final result once when timed-out work really completes', async () => {
+    const s = await setup({});
+    await s.addAuto('p', 'poe');
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    s.deps.fetch = (async () => {
+      await gate;
+      return new Response(JSON.stringify({ current_point_balance: 7 }));
+    }) as typeof fetch;
+    const observer = jest.fn();
+    subscribeLateRefreshCompletion(observer);
+    // A broken observer cannot block the next observer or keep the cycle locked.
+    subscribeLateRefreshCompletion(() => {
+      throw new Error('unmounted UI');
+    });
+    const completed = new Promise<LateRefreshCompletion>((resolve) => {
+      subscribeLateRefreshCompletion(resolve);
+    });
+
+    expect((await runRefreshCycle(s.deps, { force: true, budgetMs: 5 })).timedOut).toBe(true);
+    expect(observer).not.toHaveBeenCalled();
+    release();
+    const event = await completed;
+    expect(event).toMatchObject({ type: 'completed', result: { timedOut: false } });
+    if (event.type !== 'completed') throw new Error('expected a completed cycle');
+    expect(event.result.outcomes.p.type).toBe('ok');
+    expect(observer).toHaveBeenCalledTimes(1);
+    expect((await s.repos.snapshots.latest('p', 'poe'))?.meters[0].kind).toMatchObject({
+      value: 7,
+    });
+    expect((await runRefreshCycle(s.deps, { force: true })).timedOut).toBe(false);
+    expect(observer).toHaveBeenCalledTimes(1);
+  });
+
+  it('unsubscribes late-completion observers and reports late failures without raw errors', async () => {
+    const s = await setup({});
+    let reject!: (error: Error) => void;
+    const gate = new Promise<never>((_, fail) => (reject = fail));
+    jest.spyOn(s.repos.accounts, 'list').mockImplementationOnce(() => gate);
+    const removed = jest.fn();
+    const unsubscribe = subscribeLateRefreshCompletion(removed);
+    unsubscribe();
+    const completed = new Promise<LateRefreshCompletion>((resolve) => {
+      subscribeLateRefreshCompletion(resolve);
+    });
+    expect((await runRefreshCycle(s.deps, { budgetMs: 5 })).timedOut).toBe(true);
+    reject(new Error('private storage details'));
+    expect(await completed).toEqual({ type: 'failed' });
+    expect(removed).not.toHaveBeenCalled();
+    expect((await runRefreshCycle(s.deps)).timedOut).toBe(false);
+  });
+
+  it('limits a requested retry to those account IDs and publishes once for the batch', async () => {
+    const s = await setup({
+      [POE]: { json: { current_point_balance: 10 } },
+      [OR_KEY]: { json: { data: { limit: 10, usage: 1 } } },
+      [OR_CREDITS]: { json: { data: { total_credits: 10, total_usage: 1 } } },
+    });
+    await s.addAuto('p', 'poe');
+    await s.addAuto('o', 'openrouter');
+    const publish = jest.fn().mockResolvedValue(undefined);
+    s.deps.publish = publish;
+    const r = await runRefreshCycle(s.deps, { force: true, accountIds: ['p', 'p', 'removed'] });
+    expect(Object.keys(r.outcomes)).toEqual(['p']);
+    expect(s.f.calls.filter((call) => call.url === POE)).toHaveLength(1);
+    expect(s.f.calls.some((call) => call.url.startsWith('https://openrouter.ai'))).toBe(false);
+    expect(publish).toHaveBeenCalledTimes(1);
   });
 
   it('prunes old data at most once a day', async () => {

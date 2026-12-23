@@ -346,14 +346,12 @@ export function supportsCredential(
   method: AuthMethod,
   cred?: Credential,
 ): boolean {
+  if (method === 'manual' || method === 'webviewSession') return false;
   if (!supportsAuthMethod(providerId, method) || !cred) return false;
   if (method === 'deviceCode') return cred.type === 'oauth' && !!cred.accessToken.trim();
   if (method === 'apiKey') return cred.type === 'apiKey' && !!cred.key.trim();
-  if (method === 'oauthPkce') {
-    // The two browser flows differ: OpenRouter issues an API key, Codex returns OAuth tokens.
-    return providerId === 'codex' || providerId === 'antigravity'
-      ? cred.type === 'oauth' && !!cred.accessToken.trim()
-      : cred.type === 'apiKey' && !!cred.key.trim();
-  }
-  return false;
+  // The two browser flows differ: OpenRouter issues an API key, Codex returns OAuth tokens.
+  return providerId === 'codex' || providerId === 'antigravity'
+    ? cred.type === 'oauth' && !!cred.accessToken.trim()
+    : cred.type === 'apiKey' && !!cred.key.trim();
 }

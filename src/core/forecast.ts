@@ -109,8 +109,9 @@ export interface BalanceBurnStats {
 const SIX_HOURS = 6 * HOUR;
 const MAX_DAYS_LEFT = 365;
 
-function localDayKey(ms: number): string {
+function localDayKey(ms: number): string | undefined {
   const d = new Date(ms);
+  if (!Number.isFinite(d.getTime())) return undefined;
   return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
 }
 
@@ -118,12 +119,15 @@ function localDayKey(ms: number): string {
  * Burn-down stats for balances (where decreases are spend and top-ups are ignored) and unlimited
  * spend meters (where increases are spend and resets are ignored). A short observed span does not
  * produce a daily average or days left; the span is also floored at one day so a partial day does
- * not extrapolate wildly. Returns undefined when there is no meaningful burn.
+ * not extrapolate wildly. The current value and averaging span are anchored at its real observation
+ * time; `now` only suppresses todayBurn when that observation is no longer from today. Returns
+ * undefined when there is no meaningful burn.
  */
 export function forecastBalanceBurn(
   meter: Meter,
   samples: { at: number; value: number }[],
-  now: number,
+  observedAt: number,
+  now = observedAt,
 ): BalanceBurnStats | undefined {
   const kind = meter.kind;
   if (kind.type === 'percent') return undefined;
@@ -131,11 +135,17 @@ export function forecastBalanceBurn(
   const isBalance = kind.type === 'balance';
   const currentValue = kind.type === 'balance' ? kind.value : kind.used;
   const unit = kind.unit;
+  const observedDay = localDayKey(observedAt);
+  if (observedDay === undefined || !Number.isFinite(currentValue)) return undefined;
 
-  const points = [...samples.filter((s) => s.at <= now), { at: now, value: currentValue }].sort(
-    (a, b) => a.at - b.at,
-  );
-  const today = localDayKey(now);
+  const points = [
+    ...samples.filter(
+      (s) =>
+        Number.isFinite(s.value) && Number.isFinite(new Date(s.at).getTime()) && s.at < observedAt,
+    ),
+    { at: observedAt, value: currentValue },
+  ].sort((a, b) => a.at - b.at);
+  const observedToday = localDayKey(now) === observedDay;
   let todayBurn = 0;
   let total = 0;
   for (let i = 1; i < points.length; i++) {
@@ -144,7 +154,7 @@ export function forecastBalanceBurn(
     const delta = isBalance ? prev.value - curr.value : curr.value - prev.value;
     if (delta <= 0) continue;
     total += delta;
-    if (localDayKey(curr.at) === today) todayBurn += delta;
+    if (observedToday && localDayKey(curr.at) === observedDay) todayBurn += delta;
   }
 
   const span = points.length > 1 ? points[points.length - 1].at - points[0].at : 0;

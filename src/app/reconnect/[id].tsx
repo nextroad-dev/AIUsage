@@ -1,69 +1,76 @@
-import { useQueryClient } from '@tanstack/react-query';
-import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useEffect, useRef, useState } from 'react';
-import { View } from 'react-native';
-import Animated from 'react-native-reanimated';
+import { useQueryClient } from "@tanstack/react-query";
+import { useLocalSearchParams, useRouter } from "expo-router";
+import { useEffect, useRef, useState } from "react";
+import { View } from "react-native";
+import Animated from "react-native-reanimated";
 
-import { isLoopbackAvailable } from '@/authkit/loopback';
-import { Band, Row, Section } from '@/components/section';
-import { Screen } from '@/components/screen';
-import { ThemedText } from '@/components/themed-text';
-import { Spacing } from '@/constants/theme';
-import { formatAmount, meterText } from '@/core/format';
-import { runSpec } from '@/core/spec-engine';
-import type { AuthMethod, Credential, FetchContext } from '@/core/types';
-import { keys, useAccountView, useServices } from '@/data/hooks';
-import type { Services } from '@/data/services';
-import { useTheme } from '@/hooks/use-theme';
-import { useT } from '@/i18n';
+import { isLoopbackAvailable } from "@/authkit/loopback";
+import { Band, Row, Section } from "@/components/section";
+import { Screen } from "@/components/screen";
+import { ThemedText } from "@/components/themed-text";
+import { Spacing } from "@/constants/theme";
+import { formatAmount, meterText } from "@/core/format";
+import { runSpec } from "@/core/spec-engine";
+import type { AuthMethod, Credential, FetchContext } from "@/core/types";
+import { keys, useAccountView, useServices } from "@/data/hooks";
+import type { Services } from "@/data/services";
+import { useTheme } from "@/hooks/use-theme";
+import { useT } from "@/i18n";
 import {
   CUSTOM_SPEC_ID,
   getCustomSpec,
   parseCustomSpecJson,
   setCustomSpec,
-} from '@/providers/custom-spec';
-import { isConnectableProvider, supportsCredential, type ProviderMeta } from '@/providers/registry';
-import { relaySnapshot } from '@/providers/relay';
+} from "@/providers/custom-spec";
+import {
+  isConnectableProvider,
+  supportsCredential,
+  type ProviderMeta,
+} from "@/providers/registry";
+import { relaySnapshot } from "@/providers/relay";
 import {
   inspectProvider,
   InsecureBaseUrlError,
   normalizeBaseUrl,
   RELAY_TYPE_NAMES,
   type RelayInspection,
-} from '@/providers/relay/inspect';
-import { setRelayMeta } from '@/providers/relay/meta';
-import { classifyError, validateCredential, type ValidationResult } from '@/providers/service';
-import { BrowserSignInPanel, type BrowserSignInProvider } from '@/ui/browser-sign-in';
-import { Button, Field, Segmented } from '@/ui/controls';
-import { DeviceSignInPanel } from '@/ui/device-sign-in';
-import { haptics } from '@/ui/haptics';
-import { enterFade, enterItem, exitFade, layoutShift } from '@/ui/motion';
-import { Notice } from '@/ui/notice';
-import { unlimitedKeyHint } from '@/ui/relay-hints';
-import { SpecJsonField } from '@/ui/spec-json-field';
-import { ToggleRow } from '@/ui/toggles';
+} from "@/providers/relay/inspect";
+import { setRelayMeta } from "@/providers/relay/meta";
+import {
+  classifyError,
+  validateCredential,
+  type ValidationResult,
+} from "@/providers/service";
+import {
+  BrowserSignInPanel,
+  type BrowserSignInProvider,
+} from "@/ui/browser-sign-in";
+import { Button, Field, Segmented } from "@/ui/controls";
+import { DeviceSignInPanel } from "@/ui/device-sign-in";
+import { haptics } from "@/ui/haptics";
+import { enterFade, enterItem, exitFade, layoutShift } from "@/ui/motion";
+import { Notice } from "@/ui/notice";
+import { unlimitedKeyHint } from "@/ui/relay-hints";
+import { SpecJsonField } from "@/ui/spec-json-field";
+import { ToggleRow } from "@/ui/toggles";
 
 const UNSUPPORTED_MESSAGE =
-  'The key was accepted but the response was not recognized. The service may have changed, or this key type has no usage data.';
+  "The key was accepted but the response was not recognized. The service may have changed, or this key type has no usage data.";
 
 /** One validation request with the entered key and the about-to-be-saved spec. */
-async function checkSpec(spec: FetchContext['customSpec'], key: string): Promise<ValidationResult> {
-  if (!spec) {
-    return {
-      ok: false,
-      kind: 'unsupported',
-      message: 'Automatic collection is not available for this provider.',
-    };
-  }
-  const cred: Credential = { type: 'apiKey', key };
+async function checkSpec(
+  spec: NonNullable<FetchContext["customSpec"]>,
+  key: string,
+): Promise<ValidationResult> {
+  const cred: Credential = { type: "apiKey", key };
   try {
-    const snapshot = await runSpec(spec, 'validation', cred, {
+    const snapshot = await runSpec(spec, "validation", cred, {
       fetch: (...args) => fetch(...args),
       now: () => new Date(),
       customSpec: spec,
     });
-    if (snapshot.status.type === 'unsupported') {
-      return { ok: false, kind: 'unsupported', message: UNSUPPORTED_MESSAGE };
+    if (snapshot.status.type === "unsupported") {
+      return { ok: false, kind: "unsupported", message: UNSUPPORTED_MESSAGE };
     }
     return { ok: true, snapshot };
   } catch (e) {
@@ -72,7 +79,7 @@ async function checkSpec(spec: FetchContext['customSpec'], key: string): Promise
   }
 }
 
-type Mode = 'browser' | 'device' | 'key';
+type Mode = "browser" | "device" | "key";
 
 /** Replace an account's credential in place, keeping its label, price, alerts and history. */
 export default function ReconnectScreen() {
@@ -87,17 +94,17 @@ export default function ReconnectScreen() {
     return (
       <Screen safeTop={false}>
         <ThemedText type="small" themeColor="textSecondary">
-          {view.isLoading ? t('Loading…') : t('This account no longer exists.')}
+          {view.isLoading ? t("Loading…") : t("This account no longer exists.")}
         </ThemedText>
       </Screen>
     );
   }
   const meta = v.meta;
-  if (v.source !== 'auto' || !isConnectableProvider(meta)) {
+  if (v.source !== "auto" || !isConnectableProvider(meta)) {
     return (
       <Screen safeTop={false}>
         <ThemedText type="small" themeColor="textSecondary">
-          {t('This account cannot be updated here.')}
+          {t("This account cannot be updated here.")}
         </ThemedText>
       </Screen>
     );
@@ -105,9 +112,9 @@ export default function ReconnectScreen() {
 
   return (
     <Screen safeTop={false}>
-      {v.account.providerId === 'relay' ? (
+      {v.account.providerId === "relay" ? (
         <RelayReconnectPanel accountId={accountId} services={services} />
-      ) : v.account.providerId === 'custom-spec' ? (
+      ) : v.account.providerId === "custom-spec" ? (
         <CustomSpecReconnectPanel accountId={accountId} services={services} />
       ) : (
         <ProviderReconnectPanel
@@ -140,51 +147,57 @@ function ProviderReconnectPanel({
   const theme = useTheme();
   const t = useT();
   const browserProvider: BrowserSignInProvider | undefined =
-    meta.connect === 'codexBrowser'
-      ? 'codex'
-      : meta.connect === 'openrouterPkce'
-        ? 'openrouter'
-        : meta.connect === 'antigravityBrowser'
-          ? 'antigravity'
+    meta.connect === "codexBrowser"
+      ? "codex"
+      : meta.connect === "openrouterPkce"
+        ? "openrouter"
+        : meta.connect === "antigravityBrowser"
+          ? "antigravity"
           : undefined;
   // Browser sign-in needs the native loopback listener; without it Codex uses a device code and
   // OpenRouter falls back to an API key, matching the add-account screen.
   const [loopback] = useState(isLoopbackAvailable);
   const browserMissing = browserProvider !== undefined && !loopback;
   const browser = browserProvider !== undefined && loopback;
-  const deviceFlow: 'codexDevice' | 'githubDevice' | undefined =
-    meta.connect === 'codexDevice' || (meta.connect === 'codexBrowser' && !loopback)
-      ? 'codexDevice'
-      : meta.connect === 'githubDevice'
-        ? 'githubDevice'
+  const deviceFlow: "codexDevice" | "githubDevice" | undefined =
+    meta.connect === "codexDevice" ||
+    (meta.connect === "codexBrowser" && !loopback)
+      ? "codexDevice"
+      : meta.connect === "githubDevice"
+        ? "githubDevice"
         : undefined;
   const device = deviceFlow !== undefined;
-  const keyEntry = meta.auth.includes('apiKey');
+  const keyEntry = meta.auth.includes("apiKey");
   const modes: Mode[] = [
-    ...(browser ? (['browser'] as const) : []),
-    ...(device ? (['device'] as const) : []),
-    ...(keyEntry ? (['key'] as const) : []),
+    ...(browser ? (["browser"] as const) : []),
+    ...(device ? (["device"] as const) : []),
+    ...(keyEntry ? (["key"] as const) : []),
   ];
   const [mode, setMode] = useState<Mode | undefined>(
-    accountAuthMethod === 'oauthPkce' && browser
-      ? 'browser'
-      : accountAuthMethod === 'deviceCode' && device
-        ? 'device'
-        : accountAuthMethod === 'apiKey' && keyEntry
-          ? 'key'
+    accountAuthMethod === "oauthPkce" && browser
+      ? "browser"
+      : accountAuthMethod === "deviceCode" && device
+        ? "device"
+        : accountAuthMethod === "apiKey" && keyEntry
+          ? "key"
           : modes[0],
   );
   const [region, setRegion] = useState(accountRegion ?? meta.regions?.[0]?.key);
-  const [apiKey, setApiKey] = useState('');
+  const [apiKey, setApiKey] = useState("");
   const [clearHistory, setClearHistory] = useState(false);
   const [busy, setBusy] = useState(false);
   const saving = useRef(false);
   const [result, setResult] = useState<ValidationResult | null>(null);
   const [saveError, setSaveError] = useState<string>();
 
-  const isToken = meta.id === 'copilot';
+  const isToken = meta.id === "copilot";
   const update = async (cred: Credential, authMethod: AuthMethod) => {
-    if (!services || saving.current || !supportsCredential(meta.id, authMethod, cred)) return;
+    if (
+      !services ||
+      saving.current ||
+      !supportsCredential(meta.id, authMethod, cred)
+    )
+      return;
     saving.current = true;
     setBusy(true);
     setResult(null);
@@ -203,7 +216,7 @@ function ProviderReconnectPanel({
       await services.accounts.updateCredential(accountId, cred, {
         authMethod,
         region,
-        clearHistory: mode === 'key' && clearHistory,
+        clearHistory: mode === "key" && clearHistory,
       });
       await services.repos.snapshots.save({ ...res.snapshot, accountId });
       await services.repos.health.recordSuccess(accountId, Date.now());
@@ -215,16 +228,16 @@ function ProviderReconnectPanel({
       router.back();
     } catch {
       haptics.error();
-      setSaveError(t('Could not update the connection. Please try again.'));
+      setSaveError(t("Could not update the connection. Please try again."));
     } finally {
       saving.current = false;
       setBusy(false);
     }
   };
   const modeLabel: Record<Mode, string> = {
-    browser: t('Sign in'),
-    device: t('Sign in'),
-    key: isToken ? t('Token') : t('API key'),
+    browser: t("Sign in"),
+    device: t("Sign in"),
+    key: isToken ? t("Token") : t("API key"),
   };
 
   return (
@@ -234,12 +247,14 @@ function ProviderReconnectPanel({
           <ThemedText type="small" themeColor="textSecondary">
             {deviceFlow
               ? t(
-                  'Browser sign-in is not in this build, so a sign-in code is used instead. Install the current development build to sign in through the browser.',
+                  "Browser sign-in is not in this build, so a sign-in code is used instead. Install the current development build to sign in through the browser.",
                 )
-              : browserProvider === 'antigravity'
-                ? t('Browser sign-in is not in this build. Install the current development build.')
+              : browserProvider === "antigravity"
+                ? t(
+                    "Browser sign-in is not in this build. Install the current development build.",
+                  )
                 : t(
-                    'Browser sign-in is not in this build. Use an API key, or install the current development build to sign in through the browser.',
+                    "Browser sign-in is not in this build. Use an API key, or install the current development build to sign in through the browser.",
                   )}
           </ThemedText>
         </Band>
@@ -258,30 +273,33 @@ function ProviderReconnectPanel({
       )}
       {/* switching sign-in mode cross-fades the panel instead of snapping */}
       <Animated.View key={mode} entering={enterFade} layout={layoutShift}>
-        {mode === 'browser' && browserProvider && (
+        {mode === "browser" && browserProvider && (
           <BrowserSignInPanel
             provider={browserProvider}
-            onCredential={(cred) => update(cred, 'oauthPkce')}
+            onCredential={(cred) => update(cred, "oauthPkce")}
             busy={busy}
           />
         )}
-        {mode === 'device' && deviceFlow && (
+        {mode === "device" && deviceFlow && (
           <DeviceSignInPanel
             flow={deviceFlow}
-            onCredential={(cred) => update(cred, 'deviceCode')}
+            onCredential={(cred) => update(cred, "deviceCode")}
             busy={busy}
           />
         )}
-        {mode === 'key' && keyEntry && (
+        {mode === "key" && keyEntry && (
           <View style={{ gap: Spacing.three }}>
             {meta.regions && (
               <View style={{ gap: Spacing.two }}>
                 <ThemedText type="small" themeColor="textSecondary">
-                  {t('Region')}
+                  {t("Region")}
                 </ThemedText>
                 <Segmented
-                  options={meta.regions.map((r) => ({ value: r.key, label: t(r.label) }))}
-                  label={t('Region')}
+                  options={meta.regions.map((r) => ({
+                    value: r.key,
+                    label: t(r.label),
+                  }))}
+                  label={t("Region")}
                   value={region ?? meta.regions[0].key}
                   onChange={(r) => {
                     if (!busy) setRegion(r);
@@ -290,23 +308,25 @@ function ProviderReconnectPanel({
               </View>
             )}
             <Field
-              label={isToken ? t('GitHub token') : t('API key')}
+              label={isToken ? t("GitHub token") : t("API key")}
               value={apiKey}
               onChangeText={setApiKey}
               secureTextEntry
               textContentType="password"
               editable={!busy}
-              placeholder={isToken ? 'github_pat_…' : 'sk-…'}
+              placeholder={isToken ? "github_pat_…" : "sk-…"}
             />
             <ToggleRow
-              label={t('Start fresh history')}
+              label={t("Start fresh history")}
               value={clearHistory}
               onChange={setClearHistory}
               disabled={busy}
             />
             <Button
-              title={t('Check and update')}
-              onPress={() => update({ type: 'apiKey', key: apiKey.trim() }, 'apiKey')}
+              title={t("Check and update")}
+              onPress={() =>
+                update({ type: "apiKey", key: apiKey.trim() }, "apiKey")
+              }
               loading={busy}
               disabled={!apiKey.trim() || !services}
             />
@@ -316,20 +336,21 @@ function ProviderReconnectPanel({
       {result && !result.ok && (
         <Band entering={enterFade} exiting={exitFade} layout={layoutShift}>
           <ThemedText type="smallBold" style={{ color: theme.bad }}>
-            {t('Could not update this connection')}
+            {t("Could not update this connection")}
           </ThemedText>
           <ThemedText type="small">{t(result.message)}</ThemedText>
         </Band>
       )}
       {result?.ok && (
-        <Section title={t('Found')}>
+        <Section title={t("Found")}>
           {result.snapshot.meters.map((m, i) => (
             <Animated.View
-              key={`${m.id}${m.scope.type === 'model' ? m.scope.name : ''}`}
+              key={`${m.id}${m.scope.type === "model" ? m.scope.name : ""}`}
               entering={enterItem(i)}
             >
               <ThemedText type="small">
-                {t(m.label)}: {meterText(m, t).primary} {meterText(m, t).secondary}
+                {t(m.label)}: {meterText(m, t).primary}{" "}
+                {meterText(m, t).secondary}
               </ThemedText>
             </Animated.View>
           ))}
@@ -346,18 +367,24 @@ function ProviderReconnectPanel({
   );
 }
 
-function RelayReconnectPanel({ accountId, services }: { accountId: string; services?: Services }) {
+function RelayReconnectPanel({
+  accountId,
+  services,
+}: {
+  accountId: string;
+  services?: Services;
+}) {
   const router = useRouter();
   const qc = useQueryClient();
   const theme = useTheme();
   const t = useT();
-  const [baseUrl, setBaseUrl] = useState('');
+  const [baseUrl, setBaseUrl] = useState("");
   const [prefilled, setPrefilled] = useState(false);
   const edited = useRef(false);
-  const [userId, setUserId] = useState('');
+  const [userId, setUserId] = useState("");
   const [showUserId, setShowUserId] = useState(false);
   const editedUser = useRef(false);
-  const [apiKey, setApiKey] = useState('');
+  const [apiKey, setApiKey] = useState("");
   const [clearHistory, setClearHistory] = useState(false);
   const [inspecting, setInspecting] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -401,8 +428,10 @@ function RelayReconnectPanel({ accountId, services }: { accountId: string; servi
     } catch (e) {
       setError(
         e instanceof InsecureBaseUrlError
-          ? t('Use https://. Plain http:// is only allowed for addresses on your own network.')
-          : t('Enter a valid address, e.g. https://api.example.com'),
+          ? t(
+              "Use https://. Plain http:// is only allowed for addresses on your own network.",
+            )
+          : t("Enter a valid address, e.g. https://api.example.com"),
       );
       haptics.error();
       return;
@@ -424,7 +453,7 @@ function RelayReconnectPanel({ accountId, services }: { accountId: string; servi
       else if (r.billing.supported) haptics.success();
     } catch {
       if (id !== run.current) return;
-      setError(t('Could not reach this address.'));
+      setError(t("Could not reach this address."));
       haptics.error();
     } finally {
       if (id === run.current) setInspecting(false);
@@ -432,24 +461,32 @@ function RelayReconnectPanel({ accountId, services }: { accountId: string; servi
   };
 
   const canUpdate =
-    !!result && result.key.valid !== false && result.billing.supported && !!services;
+    !!result &&
+    result.key.valid !== false &&
+    result.billing.supported &&
+    !!services;
 
-  const update = async () => {
-    if (!result || !services || saving) return;
+  const update = async (result: RelayInspection, services: Services) => {
+    if (saving) return;
     setSaving(true);
     setError(undefined);
     try {
       const uid = userId.trim();
       const cred: Credential = {
-        type: 'apiKey',
+        type: "apiKey",
         key: apiKey.trim(),
         baseUrl: result.provider.baseUrl,
         adapter: result.adapter,
         ...(uid ? { userId: uid } : {}),
       };
-      const snapshot = relaySnapshot(accountId, result.billing, result.adapter, new Date());
+      const snapshot = relaySnapshot(
+        accountId,
+        result.billing,
+        result.adapter,
+        new Date(),
+      );
       await services.accounts.updateCredential(accountId, cred, {
-        authMethod: 'apiKey',
+        authMethod: "apiKey",
         clearHistory,
       });
       await services.repos.snapshots.save({ ...snapshot, accountId });
@@ -467,7 +504,7 @@ function RelayReconnectPanel({ accountId, services }: { accountId: string; servi
       haptics.success();
       router.back();
     } catch {
-      setError(t('Could not update the connection. Please try again.'));
+      setError(t("Could not update the connection. Please try again."));
       haptics.error();
     } finally {
       setSaving(false);
@@ -475,13 +512,13 @@ function RelayReconnectPanel({ accountId, services }: { accountId: string; servi
   };
 
   const b = result?.billing;
-  const unit = b?.currency ?? 'USD';
-  const money = (n?: number) => (n === undefined ? '—' : formatAmount(n, unit));
+  const unit = b?.currency ?? "USD";
+  const money = (n?: number) => (n === undefined ? "—" : formatAmount(n, unit));
 
   return (
     <>
       <Field
-        label={t('Site address')}
+        label={t("Site address")}
         value={baseUrl}
         onChangeText={(v) => {
           edited.current = true;
@@ -493,7 +530,7 @@ function RelayReconnectPanel({ accountId, services }: { accountId: string; servi
         editable={!inspecting && !saving}
       />
       <Field
-        label={t('API key')}
+        label={t("API key")}
         value={apiKey}
         onChangeText={(v) => {
           setApiKey(v);
@@ -505,7 +542,7 @@ function RelayReconnectPanel({ accountId, services }: { accountId: string; servi
         editable={!inspecting && !saving}
       />
       <Row
-        title={t('Account-wide balance')}
+        title={t("Account-wide balance")}
         onPress={() => {
           haptics.tap();
           setShowUserId((open) => !open);
@@ -514,22 +551,22 @@ function RelayReconnectPanel({ accountId, services }: { accountId: string; servi
       {showUserId ? (
         <Animated.View entering={enterFade} exiting={exitFade}>
           <Field
-            label={t('User ID (optional)')}
+            label={t("User ID (optional)")}
             value={userId}
             onChangeText={(v) => {
               editedUser.current = true;
               setUserId(v);
               inputsChanged();
             }}
-            placeholder={t('For account-wide balance')}
+            placeholder={t("For account-wide balance")}
             keyboardType="number-pad"
             editable={!inspecting && !saving}
           />
         </Animated.View>
       ) : null}
       <Button
-        title={t('Detect')}
-        kind={result ? 'secondary' : 'primary'}
+        title={t("Detect")}
+        kind={result ? "secondary" : "primary"}
         onPress={detect}
         loading={inspecting}
         disabled={!baseUrl.trim() || !apiKey.trim() || saving}
@@ -542,46 +579,49 @@ function RelayReconnectPanel({ accountId, services }: { accountId: string; servi
           layout={layoutShift}
           style={{ gap: Spacing.three }}
         >
-          <Section title={t('Detected')}>
-            <Animated.View entering={enterItem(0)} style={{ gap: Spacing.half }}>
+          <Section title={t("Detected")}>
+            <Animated.View
+              entering={enterItem(0)}
+              style={{ gap: Spacing.half }}
+            >
               <ThemedText type="subtitle">{result.provider.name}</ThemedText>
               <ThemedText type="small" themeColor="textSecondary">
                 {[
-                  result.provider.type === 'unknown'
-                    ? t('Unrecognised software')
+                  result.provider.type === "unknown"
+                    ? t("Unrecognised software")
                     : RELAY_TYPE_NAMES[result.provider.type],
                   result.provider.version,
-                  result.provider.baseUrl.replace(/^https?:\/\//, ''),
-                  result.latencyMs !== undefined ? `${result.latencyMs} ms` : undefined,
+                  result.provider.baseUrl.replace(/^https?:\/\//, ""),
+                  `${result.latencyMs} ms`,
                 ]
                   .filter(Boolean)
-                  .join('  ')}
+                  .join("  ")}
               </ThemedText>
             </Animated.View>
 
             {b?.supported ? (
               <Animated.View
                 entering={enterItem(1)}
-                style={{ flexDirection: 'row', gap: Spacing.four }}
+                style={{ flexDirection: "row", gap: Spacing.four }}
               >
                 <View style={{ gap: Spacing.half }}>
                   <ThemedText type="small" themeColor="textSecondary">
-                    {t('Remaining')}
+                    {t("Remaining")}
                   </ThemedText>
                   <ThemedText type="default">
-                    {b.unlimited ? t('Unlimited') : money(b.remaining)}
+                    {b.unlimited ? t("Unlimited") : money(b.remaining)}
                   </ThemedText>
                 </View>
                 <View style={{ gap: Spacing.half }}>
                   <ThemedText type="small" themeColor="textSecondary">
-                    {t('Used')}
+                    {t("Used")}
                   </ThemedText>
                   <ThemedText type="default">{money(b.used)}</ThemedText>
                 </View>
                 {b.total !== undefined && !b.unlimited ? (
                   <View style={{ gap: Spacing.half }}>
                     <ThemedText type="small" themeColor="textSecondary">
-                      {t('Total')}
+                      {t("Total")}
                     </ThemedText>
                     <ThemedText type="default">{money(b.total)}</ThemedText>
                   </View>
@@ -589,14 +629,18 @@ function RelayReconnectPanel({ accountId, services }: { accountId: string; servi
               </Animated.View>
             ) : (
               <Notice color={theme.warn}>
-                {t('This site does not expose a balance for this key, so it cannot be tracked.')}
+                {t(
+                  "This site does not expose a balance for this key, so it cannot be tracked.",
+                )}
               </Notice>
             )}
 
             {/* an unlimited key has no ceiling to measure against: say how to set one */}
             {b?.supported && b.unlimited ? (
               <Animated.View entering={enterItem(2)}>
-                <Notice color={theme.warn}>{unlimitedKeyHint(result.provider.type, t)}</Notice>
+                <Notice color={theme.warn}>
+                  {unlimitedKeyHint(result.provider.type, t)}
+                </Notice>
               </Animated.View>
             ) : null}
 
@@ -613,11 +657,13 @@ function RelayReconnectPanel({ accountId, services }: { accountId: string; servi
                 }}
               >
                 {result.key.valid === false
-                  ? `⊘ ${t('The key was rejected.')}`
+                  ? `⊘ ${t("The key was rejected.")}`
                   : result.key.valid
-                    ? `● ${t('Key is valid')}`
-                    : `○ ${t('Key could not be checked')}`}
-                {result.capabilities.models ? `  ${t('OpenAI compatible')}` : ''}
+                    ? `● ${t("Key is valid")}`
+                    : `○ ${t("Key could not be checked")}`}
+                {result.capabilities.models
+                  ? `  ${t("OpenAI compatible")}`
+                  : ""}
               </ThemedText>
             </Animated.View>
           </Section>
@@ -625,12 +671,16 @@ function RelayReconnectPanel({ accountId, services }: { accountId: string; servi
           {canUpdate ? (
             <>
               <ToggleRow
-                label={t('Start fresh history')}
+                label={t("Start fresh history")}
                 value={clearHistory}
                 onChange={setClearHistory}
                 disabled={saving}
               />
-              <Button title={t('Update')} onPress={update} loading={saving} />
+              <Button
+                title={t("Update")}
+                onPress={() => update(result, services)}
+                loading={saving}
+              />
             </>
           ) : null}
         </Animated.View>
@@ -658,10 +708,10 @@ function CustomSpecReconnectPanel({
   const qc = useQueryClient();
   const theme = useTheme();
   const t = useT();
-  const [specText, setSpecText] = useState('');
+  const [specText, setSpecText] = useState("");
   const [loaded, setLoaded] = useState(false);
   const edited = useRef(false);
-  const [apiKey, setApiKey] = useState('');
+  const [apiKey, setApiKey] = useState("");
   const [clearHistory, setClearHistory] = useState(false);
   const [busy, setBusy] = useState(false);
   const saving = useRef(false);
@@ -718,8 +768,8 @@ function CustomSpecReconnectPanel({
       }
       await services.accounts.updateCredential(
         accountId,
-        { type: 'apiKey', key },
-        { authMethod: 'apiKey', clearHistory },
+        { type: "apiKey", key },
+        { authMethod: "apiKey", clearHistory },
       );
       await setCustomSpec(services.repos, accountId, parsed.spec);
       await services.repos.snapshots.save({
@@ -736,7 +786,7 @@ function CustomSpecReconnectPanel({
       router.back();
     } catch {
       haptics.error();
-      setError(t('Could not update the connection. Please try again.'));
+      setError(t("Could not update the connection. Please try again."));
     } finally {
       saving.current = false;
       setBusy(false);
@@ -746,7 +796,7 @@ function CustomSpecReconnectPanel({
   return (
     <>
       <Field
-        label={t('API key')}
+        label={t("API key")}
         value={apiKey}
         onChangeText={(v) => {
           setApiKey(v);
@@ -758,7 +808,7 @@ function CustomSpecReconnectPanel({
         editable={!busy}
       />
       <SpecJsonField
-        label={t('Spec JSON')}
+        label={t("Spec JSON")}
         value={specText}
         onChangeText={(v) => {
           edited.current = true;
@@ -769,13 +819,13 @@ function CustomSpecReconnectPanel({
         editable={!busy}
       />
       <ToggleRow
-        label={t('Start fresh history')}
+        label={t("Start fresh history")}
         value={clearHistory}
         onChange={setClearHistory}
         disabled={busy}
       />
       <Button
-        title={t('Check and update')}
+        title={t("Check and update")}
         onPress={update}
         loading={busy}
         disabled={!specText.trim() || !apiKey.trim() || !services}
@@ -783,20 +833,21 @@ function CustomSpecReconnectPanel({
       {result && !result.ok && (
         <Band entering={enterFade} exiting={exitFade} layout={layoutShift}>
           <ThemedText type="smallBold" style={{ color: theme.bad }}>
-            {t('Could not update this connection')}
+            {t("Could not update this connection")}
           </ThemedText>
           <ThemedText type="small">{t(result.message)}</ThemedText>
         </Band>
       )}
       {result?.ok && (
-        <Section title={t('Found')}>
+        <Section title={t("Found")}>
           {result.snapshot.meters.map((m, i) => (
             <Animated.View
-              key={`${m.id}${m.scope.type === 'model' ? m.scope.name : ''}`}
+              key={`${m.id}${m.scope.type === "model" ? m.scope.name : ""}`}
               entering={enterItem(i)}
             >
               <ThemedText type="small">
-                {t(m.label)}: {meterText(m, t).primary} {meterText(m, t).secondary}
+                {t(m.label)}: {meterText(m, t).primary}{" "}
+                {meterText(m, t).secondary}
               </ThemedText>
             </Animated.View>
           ))}

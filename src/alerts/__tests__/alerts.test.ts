@@ -294,11 +294,13 @@ describe('window-reset rule', () => {
     rules: AlertRule[] = [],
   ) => run(views, { windowReset: true, ...over }, rules).filter((e) => e.kind === 'window-reset');
 
-  it('schedules a "quota is back" notice at the reset of a used-up window', () => {
+  it('schedules an expected-reset reminder without claiming confirmed quota recovery', () => {
     const [e] = resets([view([pct('session', 100, inHours(2))])]);
     expect(e.at).toBe(NOW.getTime() + 2 * 3_600_000);
-    expect(e.title).toBe('5-hour window has reset');
-    expect(e.body).toBe('GLM (Work): the quota is available again.');
+    expect(e.title).toBe('5-hour window reset time reached');
+    expect(e.body).toBe(
+      'GLM (Work): the expected reset time has arrived. Refresh to confirm your quota.',
+    );
     expect(e.ruleId).toBe('a|session|window-reset');
   });
 
@@ -704,6 +706,58 @@ describe('dispatchAlerts', () => {
     expect((await dispatchAlerts([timed], s.deps)).sent).toBe(1);
     expect(await s.repos.alerts.hasFired(timed.ruleId, timed.cycleKey)).toBe(false);
     expect((await dispatchAlerts([{ ...timed, at: NOW.getTime() - 1 }], s.deps)).sent).toBe(0);
+  });
+
+  it('counts accepted schedules separately from deduplicated immediate events', async () => {
+    const s = await setup();
+    const permission = jest.spyOn(s.deps.notifier, 'permission');
+    const timed = event({
+      kind: 'window-reset',
+      ruleId: 'a|session|window-reset',
+      at: NOW.getTime() + 60_000,
+    });
+    expect(await dispatchAlerts([event(), timed], s.deps)).toEqual({ sent: 2, skipped: 0 });
+    expect(await dispatchAlerts([event(), timed], s.deps)).toEqual({ sent: 1, skipped: 1 });
+    expect(permission).toHaveBeenCalledTimes(2);
+    expect(await s.repos.alerts.hasFired(timed.ruleId, timed.cycleKey)).toBe(false);
+  });
+
+  it('withdraws a still-desired schedule after permission is revoked', async () => {
+    const s = await setup();
+    const timed = event({
+      kind: 'window-reset',
+      ruleId: 'a|session|window-reset',
+      at: NOW.getTime() + 60_000,
+    });
+    await dispatchAlerts([timed], s.deps);
+    jest.spyOn(s.deps.notifier, 'permission').mockResolvedValue('denied');
+    expect(await dispatchAlerts([timed], s.deps)).toEqual({ sent: 0, skipped: 0 });
+    expect([...s.pending]).toEqual([]);
+  });
+
+  it('leaves all schedules untouched when manageSchedules is false, while deduplicating immediate alerts', async () => {
+    const s = await setup();
+    const timed = event({
+      kind: 'window-reset',
+      ruleId: 'a|session|window-reset',
+      at: NOW.getTime() + 60_000,
+    });
+    await dispatchAlerts([timed], s.deps);
+    const scheduled = jest.spyOn(s.deps.notifier, 'scheduled');
+    const cancel = jest.spyOn(s.deps.notifier, 'cancel');
+    const permission = jest.spyOn(s.deps.notifier, 'permission');
+    const deps = { ...s.deps, manageSchedules: false };
+    expect(await dispatchAlerts([], deps)).toEqual({ sent: 0, skipped: 0 });
+    expect(await dispatchAlerts([timed], deps)).toEqual({ sent: 0, skipped: 0 });
+    expect(permission).not.toHaveBeenCalled();
+
+    const changed = { ...timed, at: NOW.getTime() + 120_000 };
+    expect(await dispatchAlerts([event(), changed], deps)).toEqual({ sent: 1, skipped: 0 });
+    expect(await dispatchAlerts([event(), changed], deps)).toEqual({ sent: 0, skipped: 1 });
+    expect([...s.pending]).toEqual([timed.ruleId]);
+    expect(s.sent.filter((e) => e.at !== undefined)).toEqual([timed]);
+    expect(scheduled).not.toHaveBeenCalled();
+    expect(cancel).not.toHaveBeenCalled();
   });
 
   it('withdraws a scheduled reset notice once no event asks for it', async () => {

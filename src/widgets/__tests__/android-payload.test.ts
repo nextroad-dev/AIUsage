@@ -60,9 +60,16 @@ describe('buildAndroidWidgetPayload', () => {
       emptyText: 'Open AI Usage to add an account.',
       resetsLabel: 'Resets',
       dueLabel: 'Due',
+      staleLabel: 'Old data',
+      failedLabel: 'Refresh failed',
       accounts: [
         {
           name: 'busy',
+          observedAt: NOW,
+          freshness: 'fresh',
+          staleAt: NOW + 6 * H + 1,
+          lastReadText: expect.stringMatching(/^Read \d{1,2}\/\d{1,2} \d{2}:\d{2}$/),
+          freshnessText: '',
           meters: [
             {
               label: '5-hour window',
@@ -85,6 +92,11 @@ describe('buildAndroidWidgetPayload', () => {
         },
         {
           name: 'calm',
+          observedAt: NOW,
+          freshness: 'fresh',
+          staleAt: NOW + 6 * H + 1,
+          lastReadText: expect.stringMatching(/^Read \d{1,2}\/\d{1,2} \d{2}:\d{2}$/),
+          freshnessText: '',
           meters: [
             {
               label: 'Weekly',
@@ -200,6 +212,67 @@ describe('buildAndroidWidgetPayload', () => {
       resetText: 'Due',
     });
     expect(delayed.accounts[0].meters[0].resetsAt).toBeUndefined();
+  });
+
+  it('uses per-account sample times rather than the build time or another account success', () => {
+    const old = view('old', [pct('weekly', 70)], {
+      health: { accountId: 'old', failures: 0, statusType: 'ok', lastSuccessAt: NOW },
+    });
+    old.snapshot!.fetchedAt = new Date(NOW - 7 * H).toISOString();
+    const failed = view('failed', [pct('session', 90, -H)], {
+      health: {
+        accountId: 'failed',
+        failures: 1,
+        statusType: 'authExpired',
+        lastAttemptAt: NOW,
+        lastSuccessAt: NOW - H,
+      },
+    });
+    failed.snapshot!.fetchedAt = new Date(NOW - H).toISOString();
+    const success = view('success', [pct('weekly', 20)]);
+    success.snapshot!.fetchedAt = new Date(NOW + H).toISOString();
+    const payload = buildAndroidWidgetPayload([old, failed, success], new Date(NOW + H));
+    expect(payload.version).toBe(1);
+    expect(payload.updatedAt).toBe(NOW + H);
+    expect(payload.accounts.find((a) => a.name === 'old')).toMatchObject({
+      observedAt: NOW - 7 * H,
+      freshness: 'stale',
+      freshnessText: 'Old data',
+      meters: [{ used: 0.7, pctText: '70%' }],
+    });
+    expect(payload.accounts.find((a) => a.name === 'failed')).toMatchObject({
+      observedAt: NOW - H,
+      freshness: 'failed',
+      freshnessText: 'Refresh failed',
+      meters: [{ used: 0.9, pctText: '90%', due: true, resetText: 'Due' }],
+    });
+    expect(payload.accounts.find((a) => a.name === 'success')).toMatchObject({
+      observedAt: NOW + H,
+      freshness: 'fresh',
+    });
+    const rebuilt = buildAndroidWidgetPayload([old, failed, success], new Date(NOW + 2 * H));
+    expect(rebuilt.updatedAt).toBe(NOW + 2 * H);
+    expect(rebuilt.accounts).toEqual(payload.accounts);
+  });
+
+  it('bakes observation and warning copy through the supplied translator', () => {
+    const t = jest.fn((key: string, params?: Record<string, string | number>) => {
+      if (key === 'Read {time}') return `读取于 ${params?.time}`;
+      if (key === 'Old data') return '旧数据';
+      if (key === 'Refresh failed') return '刷新失败';
+      if (key === 'Read time unknown') return '读取时间未知';
+      return key;
+    });
+    const old = view('old', [pct('weekly', 70)]);
+    old.snapshot!.fetchedAt = new Date(NOW - 7 * H).toISOString();
+    const payload = buildAndroidWidgetPayload([old], new Date(NOW), t);
+    expect(payload.staleLabel).toBe('旧数据');
+    expect(payload.failedLabel).toBe('刷新失败');
+    expect(payload.accounts[0]).toMatchObject({
+      freshnessText: '旧数据',
+      lastReadText: expect.stringMatching(/^读取于 /),
+    });
+    expect(t).toHaveBeenCalledWith('Read {time}', { time: expect.any(String) });
   });
 
   it('formats labels and countdowns for the Chinese locale', () => {

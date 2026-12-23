@@ -16,22 +16,121 @@ export interface Notifier {
   cancel(id: string): Promise<void>;
 }
 
-const isTimed = (id: string) => id.endsWith('|window-reset');
+// Existing identifiers are `${accountId}|${meterKey}|window-reset`; do not claim arbitrary IDs
+// merely because they happen to have a similar suffix.
+const isTimed = (id: string) => /^[^|]+\|.+\|window-reset$/.test(id);
+
+interface ScheduledDeps {
+  notifier: Notifier;
+  now: () => number;
+}
+
+interface ScheduledResult {
+  sent: number;
+  permission?: PermissionState;
+}
+
+// Foreground refreshes and settings changes share the same native notification store. Serialize
+// their read/cancel/send operations so a late send cannot outlive a newer, awaited withdrawal.
+const scheduledQueues = new WeakMap<Notifier, Promise<void>>();
 
 /**
- * A scheduled "window has reset" notice stays only while an event still asks for it. One whose
- * window is no longer used up, whose account is gone, or whose setting was turned off is
- * withdrawn, so a quiet subscription never gets a reset notice. Never throws.
+ * Keep only the desired, permitted future reset reminders. Other notification identifiers belong
+ * to other features and must not be touched. Native failures are retried on the next sync.
  */
-async function withdrawStale(events: AlertEvent[], notifier: Notifier): Promise<void> {
+async function withdrawStale(wanted: Set<string>, notifier: Notifier): Promise<void> {
   try {
-    const wanted = new Set(events.filter((e) => e.at !== undefined).map((e) => e.ruleId));
     for (const id of await notifier.scheduled()) {
       if (isTimed(id) && !wanted.has(id)) await notifier.cancel(id).catch(() => undefined);
     }
   } catch {
     // tried again on the next cycle
   }
+}
+
+async function reconcileScheduledAlerts(
+  events: AlertEvent[],
+  deps: ScheduledDeps,
+): Promise<ScheduledResult> {
+  let permission: PermissionState | undefined;
+  let permissionFailure: { error: unknown } | undefined;
+  if (events.length > 0) {
+    try {
+      permission = await deps.notifier.permission();
+    } catch (error) {
+      // Fail closed, but preserve the error after attempting to remove existing reminders.
+      permissionFailure = { error };
+    }
+  }
+
+  const wanted = new Map<string, AlertEvent>();
+  if (permission === 'granted') {
+    for (const e of events) {
+      if (
+        e.kind === 'window-reset' &&
+        isTimed(e.ruleId) &&
+        e.at !== undefined &&
+        Number.isFinite(e.at) &&
+        e.at > deps.now()
+      ) {
+        wanted.set(e.ruleId, e);
+      }
+    }
+  }
+  await withdrawStale(new Set(wanted.keys()), deps.notifier);
+  if (permissionFailure) throw permissionFailure.error;
+
+  let sent = 0;
+  for (const e of wanted.values()) {
+    // Reading/cancelling native notifications may take time. A now-expired trigger must not
+    // become an immediate notification or leave an older pending copy with the same identifier.
+    if (e.at! <= deps.now()) {
+      await deps.notifier.cancel(e.ruleId).catch(() => undefined);
+      continue;
+    }
+    try {
+      await deps.notifier.send(e);
+      sent++;
+    } catch {
+      // retried on the next sync
+    }
+  }
+  return { sent, permission };
+}
+
+function queueScheduledAlerts(events: AlertEvent[], deps: ScheduledDeps): Promise<ScheduledResult> {
+  const previous = scheduledQueues.get(deps.notifier) ?? Promise.resolve();
+  const snapshot = events.map((event) => ({ ...event }));
+  const work = previous.then(() => reconcileScheduledAlerts(snapshot, deps));
+  // A rejected native permission read must not poison later syncs.
+  const tail = work.then(
+    () => undefined,
+    () => undefined,
+  );
+  scheduledQueues.set(deps.notifier, tail);
+  void tail.then(() => {
+    if (scheduledQueues.get(deps.notifier) === tail) scheduledQueues.delete(deps.notifier);
+  });
+  return work;
+}
+
+/**
+ * Reconcile the complete app-wide desired schedule, without network access, alert-state writes or
+ * immediate notifications. Only finite future window-reset events with existing timed IDs are
+ * scheduled; denied/undetermined permission withdraws all managed reminders. An empty list also
+ * withdraws them, without asking for permission. Counts OS-accepted schedules, not deliveries.
+ *
+ * Calls using the same Notifier instance are serialized in invocation order. Callers must derive
+ * events from current settings/accounts and must not submit an older snapshot after a newer one;
+ * this layer cannot detect stale inputs or serialize separate JS runtimes. Cancellation/send
+ * failures are best effort; a permission-read failure rejects after withdrawal is attempted.
+ */
+export async function syncScheduledAlerts(
+  events: AlertEvent[],
+  deps: ScheduledDeps,
+): Promise<{ sent: number }> {
+  const { sent } = await queueScheduledAlerts(events, deps);
+  return { sent };
 }
 
 /**
@@ -45,31 +144,28 @@ export async function dispatchAlerts(
     alerts: AlertRepo;
     notifier: Notifier;
     now: () => number;
+    /** false when the caller reconciles timed reminders separately from fresh local state */
+    manageSchedules?: boolean;
     /** alert states to clear before checking whether events already fired */
     rearm?: { ruleId: string; cycleKey: string }[];
   },
 ): Promise<{ sent: number; skipped: number }> {
-  let sent = 0;
   let skipped = 0;
   for (const r of deps.rearm ?? []) {
     await deps.alerts.clearFired(r.ruleId, r.cycleKey);
   }
-  await withdrawStale(events, deps.notifier);
-  if (events.length === 0) return { sent, skipped };
-  const permission = await deps.notifier.permission();
+  let sent = 0;
+  let permission: PermissionState | undefined;
+  if (deps.manageSchedules !== false) {
+    const scheduled = await queueScheduledAlerts(events, deps);
+    sent = scheduled.sent;
+    permission = scheduled.permission;
+  } else if (events.some((e) => e.at === undefined)) {
+    permission = await deps.notifier.permission();
+  }
 
   for (const e of events) {
-    if (e.at !== undefined) {
-      // scheduled for later: (re)schedule every cycle so a moved reset time stays accurate
-      if (permission !== 'granted' || e.at <= deps.now()) continue;
-      try {
-        await deps.notifier.send(e);
-        sent++;
-      } catch {
-        // retried on the next cycle
-      }
-      continue;
-    }
+    if (e.at !== undefined) continue;
     if (await deps.alerts.hasFired(e.ruleId, e.cycleKey)) {
       skipped++;
       continue;

@@ -122,7 +122,8 @@
 
 ```bash
 npm install
-npm run check         # 类型检查 + lint + 测试
+npm run check         # 类型检查 + lint + 全量测试，四项覆盖率均须为 100%
+npm run test:coverage # 单独生成 src 覆盖率报告（coverage/v8/index.html）
 npx expo start        # 启动开发服务器
 ```
 

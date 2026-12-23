@@ -197,6 +197,27 @@ it('bands probabilities into words', () => {
 });
 
 describe('ResetChanceLine (usage page)', () => {
+  it('waits for stored preferences and distinguishes loading from missing public data', async () => {
+    usePreference.mockReturnValue({ loaded: false, enabled: false });
+    const view = await render(<CodexResetSection now={NOW} />);
+    expect(view.toJSON()).toBeNull();
+    usePreference.mockReturnValue({ loaded: true, enabled: true });
+    useForecast.mockReturnValue({ isLoading: true, data: undefined });
+    await view.rerender(<CodexResetSection now={NOW} />);
+    expect(screen.getByText('Loading…')).toBeTruthy();
+    useForecast.mockReturnValue({ isLoading: false, data: undefined });
+    await view.rerender(<CodexResetSection now={NOW} />);
+    expect(screen.getByText('No public data available.')).toBeTruthy();
+  });
+
+  it('shows an optional heading, missing probability markers and stale cache notice', async () => {
+    useForecast.mockReturnValue(query({}));
+    await render(<ResetChanceLine now={new Date(NOW.getTime() + 24 * 3600000)} heading="Community reset estimates" />);
+    expect(screen.getByText('Community reset estimates')).toBeTruthy();
+    expect(screen.getByLabelText('6H reset chance, —')).toBeTruthy();
+    expect(screen.getByLabelText('24H reset chance, —')).toBeTruthy();
+    expect(screen.getByText('Outdated data')).toBeTruthy();
+  });
   it('shows both odds on one plain line after opt-in', async () => {
     await render(<ResetChanceLine now={NOW} />);
     expect(screen.getByLabelText('6H reset chance, 2%, Low')).toBeTruthy();

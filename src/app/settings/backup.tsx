@@ -1,6 +1,6 @@
-import { useQueryClient } from '@tanstack/react-query';
-import { useRef, useState } from 'react';
-import { Alert, Share, StyleSheet, TextInput, View } from 'react-native';
+import { useQueryClient } from "@tanstack/react-query";
+import { useRef, useState } from "react";
+import { Alert, Share, StyleSheet, TextInput, View } from "react-native";
 
 import {
   createEncryptedBackup,
@@ -8,35 +8,41 @@ import {
   restoreBackupPayload,
   type BackupInspection,
   type RestoreResult,
-} from '@/backup/archive';
-import { BackupError, MIN_PASSWORD_LENGTH } from '@/backup/crypto';
-import { Screen } from '@/components/screen';
-import { Section } from '@/components/section';
-import { ThemedText } from '@/components/themed-text';
-import { Radius, Spacing } from '@/constants/theme';
-import { keys, useServices } from '@/data/hooks';
-import { loadViews } from '@/data/load';
-import { useTheme } from '@/hooks/use-theme';
-import { useT, type Translator } from '@/i18n';
-import { Button, Field, Segmented } from '@/ui/controls';
-import { haptics } from '@/ui/haptics';
-import { Notice } from '@/ui/notice';
-import { ToggleRow } from '@/ui/toggles';
-import { syncWidget } from '@/widgets/sync';
+} from "@/backup/archive";
+import { BackupError, MIN_PASSWORD_LENGTH } from "@/backup/crypto";
+import { Screen } from "@/components/screen";
+import { Section } from "@/components/section";
+import { ThemedText } from "@/components/themed-text";
+import { Radius, Spacing } from "@/constants/theme";
+import { keys, useServices } from "@/data/hooks";
+import type { Services } from "@/data/services";
+import { reconcileAlertSchedules } from "@/data/alert-schedules";
+import { loadViews } from "@/data/load";
+import { useTheme } from "@/hooks/use-theme";
+import { useT, type Translator } from "@/i18n";
+import { Button, Field, Segmented } from "@/ui/controls";
+import { haptics } from "@/ui/haptics";
+import { Notice } from "@/ui/notice";
+import { ToggleRow } from "@/ui/toggles";
+import { syncWidget } from "@/widgets/sync";
 
-type ImportMode = 'merge' | 'replace';
+type ImportMode = "merge" | "replace";
 
-function backupErrorMessage(e: unknown, t: Translator, fallback: string): string {
+function backupErrorMessage(
+  e: unknown,
+  t: Translator,
+  fallback: string,
+): string {
   if (e instanceof BackupError) {
     switch (e.code) {
-      case 'weak-password':
-        return t('Use a password with at least 6 characters.');
-      case 'wrong-password':
-        return t('Wrong password, or the backup was modified.');
-      case 'unsupported-version':
-        return t('This backup was made by a newer version of AI Usage.');
-      case 'invalid-format':
-        return t('This is not a valid AI Usage backup.');
+      case "weak-password":
+        return t("Use a password with at least 6 characters.");
+      case "wrong-password":
+        return t("Wrong password, or the backup was modified.");
+      case "unsupported-version":
+        return t("This backup was made by a newer version of AI Usage.");
+      case "invalid-format":
+        return t("This is not a valid AI Usage backup.");
     }
   }
   return fallback;
@@ -52,18 +58,18 @@ export default function BackupSettingsScreen() {
   const qc = useQueryClient();
   const services = useServices().data;
 
-  const [tab, setTab] = useState<'export' | 'restore'>('export');
+  const [tab, setTab] = useState<"export" | "restore">("export");
   const [includeCredentials, setIncludeCredentials] = useState(false);
-  const [exportPassword, setExportPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
+  const [exportPassword, setExportPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [exporting, setExporting] = useState(false);
   const [exported, setExported] = useState<string>();
   const [exportAccountCount, setExportAccountCount] = useState<number>();
   const [exportError, setExportError] = useState<string>();
 
-  const [raw, setRaw] = useState('');
-  const [restorePassword, setRestorePassword] = useState('');
-  const [mode, setMode] = useState<ImportMode>('merge');
+  const [raw, setRaw] = useState("");
+  const [restorePassword, setRestorePassword] = useState("");
+  const [mode, setMode] = useState<ImportMode>("merge");
   const [verifying, setVerifying] = useState(false);
   const [restoring, setRestoring] = useState(false);
   const [verified, setVerified] = useState<BackupInspection>();
@@ -75,12 +81,12 @@ export default function BackupSettingsScreen() {
     if (!services || exporting) return;
     setExportError(undefined);
     if (exportPassword.length < MIN_PASSWORD_LENGTH) {
-      setExportError(t('Use a password with at least 6 characters.'));
+      setExportError(t("Use a password with at least 6 characters."));
       haptics.error();
       return;
     }
     if (exportPassword !== confirmPassword) {
-      setExportError(t('Passwords do not match.'));
+      setExportError(t("Passwords do not match."));
       haptics.error();
       return;
     }
@@ -96,17 +102,22 @@ export default function BackupSettingsScreen() {
     } catch (e) {
       setExported(undefined);
       setExportAccountCount(undefined);
-      setExportError(backupErrorMessage(e, t, t('Could not create the backup. Please try again.')));
+      setExportError(
+        backupErrorMessage(
+          e,
+          t,
+          t("Could not create the backup. Please try again."),
+        ),
+      );
       haptics.error();
     } finally {
       setExporting(false);
     }
   };
 
-  const shareBackup = async () => {
-    if (!exported) return;
+  const shareBackup = async (content: string) => {
     try {
-      await Share.share({ message: exported, title: 'AIUsage-backup.aiusage' });
+      await Share.share({ message: content, title: "AIUsage-backup.aiusage" });
     } catch {
       // dismissed or sharing unavailable
     }
@@ -133,7 +144,7 @@ export default function BackupSettingsScreen() {
     const text = raw.trim();
     if (!text || !restorePassword) {
       setVerified(undefined);
-      setRestoreError(t('Paste the backup text and enter its password.'));
+      setRestoreError(t("Paste the backup text and enter its password."));
       haptics.error();
       return;
     }
@@ -144,40 +155,59 @@ export default function BackupSettingsScreen() {
       haptics.success();
     } catch (e) {
       setVerified(undefined);
-      setRestoreError(backupErrorMessage(e, t, t('Could not read the backup.')));
+      setRestoreError(
+        backupErrorMessage(e, t, t("Could not read the backup.")),
+      );
       haptics.error();
     } finally {
       setVerifying(false);
     }
   };
 
-  const applyRestore = async (inspection: BackupInspection, targetMode: ImportMode) => {
-    if (!services || busy.current) return;
+  const applyRestore = async (
+    inspection: BackupInspection,
+    targetMode: ImportMode,
+    services: Services,
+  ) => {
+    if (busy.current) return;
     busy.current = true;
     setRestoring(true);
     setRestoreError(undefined);
     setRestored(undefined);
     try {
       const result = await restoreBackupPayload(
-        { repos: services.repos, accounts: services.accounts, credentials: services.credentials },
+        {
+          repos: services.repos,
+          accounts: services.accounts,
+          credentials: services.credentials,
+        },
         inspection.payload,
         targetMode,
       );
       setRestored(result);
       haptics.success();
-      await Promise.all([
-        qc.invalidateQueries({ queryKey: keys.views }),
-        qc.invalidateQueries({ queryKey: ['alertSettings'] }),
-        qc.invalidateQueries({ queryKey: ['currencyDisplay'] }),
-      ]);
-      const views = await loadViews(services.repos, new Date()).catch(() => undefined);
-      if (views) void syncWidget(views, new Date());
     } catch (e) {
       setRestoreError(
-        backupErrorMessage(e, t, t('Could not restore the backup. Please try again.')),
+        backupErrorMessage(
+          e,
+          t,
+          t("Could not restore the backup. Please try again."),
+        ),
       );
       haptics.error();
     } finally {
+      // A replace restore can fail after removing some old accounts. Reconcile the state that
+      // actually remains even then; optional native cleanup must not mask the restore result.
+      await Promise.allSettled([
+        reconcileAlertSchedules(services.cycleDeps),
+        qc.invalidateQueries({ queryKey: keys.views }),
+        qc.invalidateQueries({ queryKey: ["alertSettings"] }),
+        qc.invalidateQueries({ queryKey: ["currencyDisplay"] }),
+      ]);
+      const views = await loadViews(services.repos, new Date()).catch(
+        () => undefined,
+      );
+      if (views) void syncWidget(views, new Date());
       busy.current = false;
       setRestoring(false);
     }
@@ -188,7 +218,7 @@ export default function BackupSettingsScreen() {
     setRestoreError(undefined);
     const text = raw.trim();
     if (!text || !restorePassword) {
-      setRestoreError(t('Paste the backup text and enter its password.'));
+      setRestoreError(t("Paste the backup text and enter its password."));
       haptics.error();
       return;
     }
@@ -200,7 +230,9 @@ export default function BackupSettingsScreen() {
         setVerified(inspection);
       } catch (e) {
         setVerified(undefined);
-        setRestoreError(backupErrorMessage(e, t, t('Could not read the backup.')));
+        setRestoreError(
+          backupErrorMessage(e, t, t("Could not read the backup.")),
+        );
         haptics.error();
         return;
       } finally {
@@ -209,58 +241,60 @@ export default function BackupSettingsScreen() {
     }
     const targetMode = mode;
     const current = inspection;
-    if (targetMode === 'replace') {
+    if (targetMode === "replace") {
       Alert.alert(
-        t('Replace all data?'),
-        t('This removes every account and saved setting on this device, then restores the backup.'),
+        t("Replace all data?"),
+        t(
+          "This removes every account and saved setting on this device, then restores the backup.",
+        ),
         [
-          { text: t('Cancel'), style: 'cancel' },
+          { text: t("Cancel"), style: "cancel" },
           {
-            text: t('Replace and restore'),
-            style: 'destructive',
+            text: t("Replace and restore"),
+            style: "destructive",
             onPress: () => {
-              void applyRestore(current, targetMode);
+              void applyRestore(current, targetMode, services);
             },
           },
         ],
       );
       return;
     }
-    await applyRestore(current, targetMode);
+    await applyRestore(current, targetMode, services);
   };
 
   return (
     <Screen safeTop={false}>
-      <Segmented<'export' | 'restore'>
-        label={t('Backup & restore')}
+      <Segmented<"export" | "restore">
+        label={t("Backup & restore")}
         options={[
-          { value: 'export', label: t('Export') },
-          { value: 'restore', label: t('Restore') },
+          { value: "export", label: t("Export") },
+          { value: "restore", label: t("Restore") },
         ]}
         value={tab}
         onChange={setTab}
       />
-      {tab === 'export' ? (
+      {tab === "export" ? (
         <Section bandStyle={{ gap: Spacing.three }}>
           <ToggleRow
-            label={t('Include API keys and tokens')}
+            label={t("Include API keys and tokens")}
             value={includeCredentials}
             onChange={setIncludeCredentials}
           />
           <Field
-            label={t('Password')}
+            label={t("Password")}
             value={exportPassword}
             onChangeText={(v) => {
               setExportPassword(v);
               setExportError(undefined);
             }}
-            placeholder={t('At least 6 characters')}
+            placeholder={t("At least 6 characters")}
             secureTextEntry
             textContentType="newPassword"
             editable={!exporting}
           />
           <Field
-            label={t('Confirm password')}
+            label={t("Confirm password")}
             value={confirmPassword}
             onChangeText={(v) => {
               setConfirmPassword(v);
@@ -276,7 +310,7 @@ export default function BackupSettingsScreen() {
             </ThemedText>
           ) : null}
           <Button
-            title={t('Create encrypted backup')}
+            title={t("Create encrypted backup")}
             onPress={createBackup}
             loading={exporting}
             disabled={!services || !exportPassword || !confirmPassword}
@@ -284,22 +318,29 @@ export default function BackupSettingsScreen() {
           {exported && exportAccountCount !== undefined ? (
             <View style={{ gap: Spacing.two }}>
               <ThemedText type="small" style={{ color: theme.good }}>
-                {t('Backup ready ({n} accounts)', { n: exportAccountCount })}
+                {t("Backup ready ({n} accounts)", { n: exportAccountCount })}
               </ThemedText>
-              <Button title={t('Share')} kind="secondary" onPress={shareBackup} />
+              <Button
+                title={t("Share")}
+                kind="secondary"
+                onPress={() => shareBackup(exported)}
+              />
               <View style={{ gap: Spacing.one }}>
                 <ThemedText type="small" themeColor="textSecondary">
-                  {t('Encrypted backup')}
+                  {t("Encrypted backup")}
                 </ThemedText>
                 <TextInput
-                  accessibilityLabel={t('Encrypted backup')}
+                  accessibilityLabel={t("Encrypted backup")}
                   value={exported}
                   editable={false}
                   multiline
                   selectTextOnFocus
                   style={[
                     styles.preview,
-                    { backgroundColor: theme.backgroundSelected, color: theme.text },
+                    {
+                      backgroundColor: theme.backgroundSelected,
+                      color: theme.text,
+                    },
                   ]}
                 />
               </View>
@@ -309,15 +350,15 @@ export default function BackupSettingsScreen() {
       ) : (
         <Section bandStyle={{ gap: Spacing.three }}>
           <Field
-            label={t('Backup text')}
+            label={t("Backup text")}
             value={raw}
             onChangeText={updateRaw}
-            placeholder={t('Paste encrypted backup JSON')}
+            placeholder={t("Paste encrypted backup JSON")}
             multiline
             editable={!verifying && !restoring}
           />
           <Field
-            label={t('Backup password')}
+            label={t("Backup password")}
             value={restorePassword}
             onChangeText={updateRestorePassword}
             secureTextEntry
@@ -326,13 +367,13 @@ export default function BackupSettingsScreen() {
           />
           <View style={{ gap: Spacing.two }}>
             <ThemedText type="small" themeColor="textSecondary">
-              {t('Import mode')}
+              {t("Import mode")}
             </ThemedText>
             <Segmented<ImportMode>
-              label={t('Import mode')}
+              label={t("Import mode")}
               options={[
-                { value: 'merge', label: t('Merge') },
-                { value: 'replace', label: t('Replace all') },
+                { value: "merge", label: t("Merge") },
+                { value: "replace", label: t("Replace all") },
               ]}
               value={mode}
               onChange={(v) => {
@@ -348,33 +389,49 @@ export default function BackupSettingsScreen() {
           ) : null}
           {verified ? (
             <ThemedText type="small" style={{ color: theme.good }}>
-              {t('{n} accounts ({k} with credentials)', {
+              {t("{n} accounts ({k} with credentials)", {
                 n: verified.summary.accounts,
                 k: verified.summary.withCredentials,
               })}
             </ThemedText>
           ) : null}
           <Button
-            title={t('Verify backup')}
-            kind={verified ? 'secondary' : 'primary'}
+            title={t("Verify backup")}
+            kind={verified ? "secondary" : "primary"}
             onPress={verifyBackup}
             loading={verifying}
-            disabled={!services || verifying || restoring || !raw.trim() || !restorePassword}
+            disabled={
+              !services ||
+              verifying ||
+              restoring ||
+              !raw.trim() ||
+              !restorePassword
+            }
           />
           <Button
-            title={t('Restore backup')}
+            title={t("Restore backup")}
             onPress={restoreBackup}
             loading={restoring}
-            disabled={!services || verifying || restoring || !raw.trim() || !restorePassword}
+            disabled={
+              !services ||
+              verifying ||
+              restoring ||
+              !raw.trim() ||
+              !restorePassword
+            }
           />
           {restored ? (
             <View style={{ gap: Spacing.two }}>
               <ThemedText type="small" style={{ color: theme.good }}>
-                {t('Restored {imported} accounts', { imported: restored.imported })}
+                {t("Restored {imported} accounts", {
+                  imported: restored.imported,
+                })}
               </ThemedText>
               {restored.needsSignIn > 0 ? (
                 <Notice color={theme.warn}>
-                  {t('{n} accounts need sign-in or key update.', { n: restored.needsSignIn })}
+                  {t("{n} accounts need sign-in or key update.", {
+                    n: restored.needsSignIn,
+                  })}
                 </Notice>
               ) : null}
             </View>
@@ -393,6 +450,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.three,
     paddingVertical: Spacing.two,
     fontSize: 12,
-    textAlignVertical: 'top',
+    textAlignVertical: "top",
   },
 });

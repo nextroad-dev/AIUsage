@@ -211,7 +211,6 @@ function requestUrlProblem(
       } catch {
         return 'Enter a valid URL including https://, e.g. https://api.example.com/v1/usage';
       }
-      if (concrete.protocol === 'https:') continue;
       if (concrete.protocol !== 'http:' || !isPrivateHost(concrete.hostname)) return insecure;
     }
     return undefined;
@@ -222,10 +221,10 @@ function requestUrlProblem(
 function formatIssue(issue: z.ZodIssue): string {
   const path = issue.path.length ? issue.path.map(String).join('.') : '';
   if (issue.code === 'unrecognized_keys') {
-    const keys = 'keys' in issue && Array.isArray(issue.keys) ? issue.keys.join(', ') : '';
-    return `${path ? `${path}: ` : ''}Unknown field${keys.includes(',') ? 's' : ''}${keys ? `: ${keys}` : ''}.`;
+    const keys = issue.keys.join(', ');
+    return `${path ? `${path}: ` : ''}Unknown field${issue.keys.length > 1 ? 's' : ''}: ${keys}.`;
   }
-  return path ? `${path}: ${issue.message}` : issue.message;
+  return `${path}: ${issue.message}`;
 }
 
 export type ParseCustomSpecResult =

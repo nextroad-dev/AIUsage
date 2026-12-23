@@ -23,10 +23,11 @@ export type RefreshOutcome =
   | {
       type: 'skipped';
       reason: 'rate-limited' | 'missing-account' | 'legacy-account' | 'paused';
+      retryAfterAt?: number;
     }
   | { type: 'manual' }
   | { type: 'ok'; snapshot: UsageSnapshot }
-  | { type: 'failed'; kind: string; message: string };
+  | { type: 'failed'; kind: string; message: string; retryAfterAt?: number };
 
 /**
  * Refresh one account. Automatic accounts hit the provider and store a snapshot on success; on
@@ -71,7 +72,13 @@ async function refreshAccountLocked(
       retryAfterMs,
     })
   ) {
-    return { type: 'skipped', reason: 'rate-limited' };
+    return {
+      type: 'skipped',
+      reason: 'rate-limited',
+      ...(health?.retryAfterAt !== undefined && health.retryAfterAt > nowMs
+        ? { retryAfterAt: health.retryAfterAt }
+        : {}),
+    };
   }
 
   const plugin = pluginFor(account.providerId);
@@ -131,7 +138,15 @@ async function refreshAccountLocked(
       countsAsFailure: c.countsAsFailure,
       retryAfterMs: c.retryAfterMs,
     });
-    return { type: 'failed', kind: c.kind, message: c.message };
+    const retryAfterAt = c.retryAfterMs === undefined ? undefined : nowMs + c.retryAfterMs;
+    return {
+      type: 'failed',
+      kind: c.kind,
+      message: c.message,
+      ...(retryAfterAt !== undefined && Number.isFinite(retryAfterAt) && retryAfterAt > nowMs
+        ? { retryAfterAt }
+        : {}),
+    };
   }
   if (snapshot.status.type === 'unsupported') {
     await repos.health.recordFailure(accountId, nowMs, {
@@ -170,9 +185,12 @@ const REFRESH_CONCURRENCY = 4;
  */
 export async function refreshAll(
   deps: RefreshDeps,
-  opts: { force?: boolean } = {},
+  opts: { force?: boolean; accountIds?: string[] } = {},
 ): Promise<Record<string, RefreshOutcome>> {
-  const accounts = await deps.repos.accounts.list();
+  const selected = opts.accountIds === undefined ? undefined : new Set(opts.accountIds);
+  const accounts = (await deps.repos.accounts.list()).filter(
+    (a) => !selected || selected.has(a.id),
+  );
   const paused = await getPausedAccounts(deps.repos);
   const entries: [string, RefreshOutcome][] = new Array(accounts.length);
   let next = 0;

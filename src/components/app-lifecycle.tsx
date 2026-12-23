@@ -1,4 +1,5 @@
 import * as Notifications from 'expo-notifications';
+import { useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Linking } from 'react-native';
@@ -6,9 +7,11 @@ import { AppState, Linking } from 'react-native';
 import { shouldRelock } from '@/authkit/biometric';
 import { configureNotificationHandler } from '@/alerts/expo-notifier';
 import { mergeAlertSettings } from '@/alerts/evaluate';
-import { useRefreshAll, useServices } from '@/data/hooks';
+import { keys, useRefreshAll, useServices } from '@/data/hooks';
+import { reconcileAlertSchedules } from '@/data/alert-schedules';
 import { usePreferences } from '@/providers/preferences';
 import { syncBackgroundRegistration } from '@/refresh/background';
+import { subscribeLateRefreshCompletion } from '@/refresh/coordinator';
 import { BiometricLockOverlay } from '@/ui/biometric-lock';
 
 /**
@@ -18,6 +21,7 @@ import { BiometricLockOverlay } from '@/ui/biometric-lock';
  */
 export function AppLifecycle() {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const services = useServices().data;
   const { mutate: refresh } = useRefreshAll();
   const last = Notifications.useLastNotificationResponse();
@@ -38,21 +42,40 @@ export function AppLifecycle() {
     configureNotificationHandler();
   }, []);
 
+  // Waiting for a slow cycle may time out before it commits its final readings. Re-read local
+  // data when that original work ends; do not start another network request or a polling loop.
+  useEffect(
+    () =>
+      subscribeLateRefreshCompletion(() => {
+        void queryClient.invalidateQueries({ queryKey: keys.views }).catch(() => {});
+      }),
+    [queryClient],
+  );
+
   useEffect(() => {
     if (!services) return;
     services.repos.settings
       .getJson('alerts', null)
-      .then((s) => syncBackgroundRegistration(mergeAlertSettings(s).backgroundRefresh));
+      .then(async (s) => {
+        await reconcileAlertSchedules(services.cycleDeps);
+        await syncBackgroundRegistration(mergeAlertSettings(s).backgroundRefresh);
+      })
+      .catch(() => {});
   }, [services]);
 
   useEffect(() => {
     if (!services) return;
     const sub = AppState.addEventListener('change', (state) => {
       // rate limiting inside the coordinator keeps this cheap when data is recent
-      if (state === 'active') refresh({});
+      if (state === 'active') {
+        // Permission can change in system Settings while a slow network refresh is still running.
+        void reconcileAlertSchedules(services.cycleDeps).catch(() => {});
+        void queryClient.invalidateQueries({ queryKey: ['notifPermission'] }).catch(() => {});
+        refresh({});
+      }
     });
     return () => sub.remove();
-  }, [services, refresh]);
+  }, [services, refresh, queryClient]);
 
   // Android home screen widget refresh tap opens usage://?refresh=1.
   useEffect(() => {

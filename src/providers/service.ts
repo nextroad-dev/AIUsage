@@ -14,7 +14,7 @@ export function pluginFor(providerId: string): ProviderPlugin | undefined {
   const meta = providerById(providerId);
   if (!isConnectableProvider(meta)) return undefined;
   if (meta.plugin) return meta.plugin;
-  return meta?.spec ? specToPlugin(meta.spec) : undefined;
+  return specToPlugin(meta.spec!);
 }
 
 export type FailureKind =

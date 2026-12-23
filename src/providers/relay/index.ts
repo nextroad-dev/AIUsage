@@ -35,7 +35,11 @@ export function relayMeters(billing: BillingInfo): Meter[] {
   }
   if (billing.used !== undefined) {
     return [
-      withReset({ ...base, label: 'Key usage', kind: { type: 'amount', used: billing.used, unit } }),
+      withReset({
+        ...base,
+        label: 'Key usage',
+        kind: { type: 'amount', used: billing.used, unit },
+      }),
     ];
   }
   return [];
@@ -66,7 +70,6 @@ export function relayPlugin(): ProviderPlugin {
       if (cred.type !== 'apiKey' || !cred.key.trim() || !cred.baseUrl) {
         throw new AuthExpiredError('relay credential without a base URL');
       }
-      const startedAt = Date.now();
       const r = await refreshBilling({
         baseUrl: cred.baseUrl,
         apiKey: cred.key,
@@ -78,7 +81,7 @@ export function relayPlugin(): ProviderPlugin {
       ctx.onRelayMeta?.({
         type: r.adapter,
         ...(r.version ? { version: r.version } : {}),
-        latencyMs: r.latencyMs ?? Math.max(0, Date.now() - startedAt),
+        latencyMs: r.latencyMs,
       });
       return relaySnapshot(accountId, r.billing, r.adapter, ctx.now());
     },

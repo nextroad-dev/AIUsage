@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import * as LocalAuthentication from 'expo-local-authentication';
 import type { ReactNode } from 'react';
@@ -5,6 +6,7 @@ import { AppState, Linking, type AppStateStatus } from 'react-native';
 
 import type { Biometric } from '@/authkit/biometric';
 import { AppLifecycle } from '@/components/app-lifecycle';
+import { reconcileAlertSchedules } from '@/data/alert-schedules';
 import { BiometricLockOverlay } from '@/ui/biometric-lock';
 
 const mockRouter = { push: jest.fn() };
@@ -12,6 +14,7 @@ const mockRefreshAll = jest.fn();
 const mockSettingsGetJson = jest.fn(async () => null);
 const mockServices = {
   repos: { settings: { getJson: mockSettingsGetJson } },
+  cycleDeps: {},
 };
 
 const basePreferences = {
@@ -34,8 +37,12 @@ jest.mock('@/providers/preferences', () => ({
   usePreferences: () => mockPreferences,
 }));
 jest.mock('@/data/hooks', () => ({
+  keys: { views: ['views'] },
   useServices: () => ({ data: mockServices }),
   useRefreshAll: () => ({ mutate: mockRefreshAll }),
+}));
+jest.mock('@/data/alert-schedules', () => ({
+  reconcileAlertSchedules: jest.fn(async () => ({ sent: 0 })),
 }));
 jest.mock('expo-router', () => ({
   useRouter: () => mockRouter,
@@ -58,6 +65,19 @@ jest.mock('expo-local-authentication', () => ({
 const hasHardware = LocalAuthentication.hasHardwareAsync as jest.Mock;
 const isEnrolled = LocalAuthentication.isEnrolledAsync as jest.Mock;
 const authenticate = LocalAuthentication.authenticateAsync as jest.Mock;
+const mockReconcileAlertSchedules = reconcileAlertSchedules as jest.Mock;
+
+async function renderLifecycle() {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: Infinity } },
+  });
+  const view = await render(<AppLifecycle />, {
+    wrapper: ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    ),
+  });
+  return { view, queryClient };
+}
 
 function fakeBiometric(available = true, result = true) {
   return {
@@ -88,6 +108,7 @@ function watchAppState() {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockRefreshAll.mockReset();
   mockPreferences = { ...basePreferences };
   hasHardware.mockResolvedValue(true);
   isEnrolled.mockResolvedValue(true);
@@ -160,7 +181,7 @@ describe('AppLifecycle biometric lock', () => {
     let now = 1_000_000;
     jest.spyOn(Date, 'now').mockImplementation(() => now);
     const { emit } = watchAppState();
-    const view = await render(<AppLifecycle />);
+    const { view } = await renderLifecycle();
 
     // The lock is enabled from Settings after mount, so the cold-start check already passed.
     mockPreferences = { ...mockPreferences, biometricLock: true };
@@ -192,7 +213,7 @@ describe('AppLifecycle biometric lock', () => {
   it('locks on cold start once the stored preference loads and releases when disabled', async () => {
     watchAppState();
     mockPreferences = { ...mockPreferences, biometricLock: true, biometricLoaded: false };
-    const view = await render(<AppLifecycle />);
+    const { view } = await renderLifecycle();
     expect(authenticate).not.toHaveBeenCalled();
     expect(screen.queryByText('Unlock')).toBeNull();
 
@@ -214,7 +235,7 @@ describe('AppLifecycle widget refresh deep link', () => {
     const initial = jest.spyOn(Linking, 'getInitialURL').mockResolvedValue('usage://?refresh=1');
     jest.spyOn(Linking, 'addEventListener').mockReturnValue({ remove: jest.fn() } as never);
 
-    await render(<AppLifecycle />);
+    await renderLifecycle();
     await waitFor(() => expect(mockRefreshAll).toHaveBeenCalledWith({ force: true }));
     expect(initial).toHaveBeenCalledTimes(1);
     expect(mockRefreshAll).toHaveBeenCalledTimes(1);
@@ -229,7 +250,7 @@ describe('AppLifecycle widget refresh deep link', () => {
       return { remove: jest.fn() } as never;
     });
 
-    const view = await render(<AppLifecycle />);
+    const { view } = await renderLifecycle();
     await act(async () => {
       urlHandler?.({ url: 'usage://?refresh=0' });
       urlHandler?.({ url: 'not a url' });
@@ -238,5 +259,54 @@ describe('AppLifecycle widget refresh deep link', () => {
     await waitFor(() => expect(mockRefreshAll).toHaveBeenCalledTimes(1));
     expect(mockRefreshAll).toHaveBeenCalledWith({ force: true });
     await view.unmount();
+  });
+});
+
+describe('AppLifecycle foreground local reconciliation', () => {
+  it('reconciles schedules and invalidates permission immediately while the network refresh stays pending', async () => {
+    const { emit } = watchAppState();
+    jest.spyOn(Linking, 'getInitialURL').mockResolvedValue(null);
+    jest.spyOn(Linking, 'addEventListener').mockReturnValue({ remove: jest.fn() } as never);
+    let finishRefresh!: () => void;
+    let refreshFinished = false;
+    const refresh = new Promise<void>((resolve) => {
+      finishRefresh = resolve;
+    }).then(() => {
+      refreshFinished = true;
+    });
+    mockRefreshAll.mockReturnValue(refresh);
+
+    const { view, queryClient } = await renderLifecycle();
+    try {
+      // Initial local setup also reconciles schedules; assert foreground work separately.
+      await waitFor(() =>
+        expect(mockReconcileAlertSchedules).toHaveBeenCalledWith(mockServices.cycleDeps),
+      );
+      mockReconcileAlertSchedules.mockClear();
+      const invalidate = jest.spyOn(queryClient, 'invalidateQueries');
+      queryClient.setQueryData(['notifPermission'], 'denied');
+      queryClient.setQueryData(['unrelated'], 'unchanged');
+
+      await emit('background');
+      await emit('inactive');
+      expect(mockRefreshAll).not.toHaveBeenCalled();
+      expect(mockReconcileAlertSchedules).not.toHaveBeenCalled();
+      expect(invalidate).not.toHaveBeenCalled();
+
+      await emit('active');
+      expect(mockRefreshAll).toHaveBeenCalledTimes(1);
+      expect(mockRefreshAll).toHaveBeenCalledWith({});
+      expect(refreshFinished).toBe(false);
+      expect(mockReconcileAlertSchedules).toHaveBeenCalledTimes(1);
+      expect(mockReconcileAlertSchedules).toHaveBeenCalledWith(mockServices.cycleDeps);
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: ['notifPermission'] });
+      expect(queryClient.getQueryState(['notifPermission'])?.isInvalidated).toBe(true);
+      expect(queryClient.getQueryState(['unrelated'])?.isInvalidated).toBe(false);
+    } finally {
+      finishRefresh();
+      await refresh;
+      await view.unmount();
+      queryClient.clear();
+    }
   });
 });

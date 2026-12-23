@@ -1,7 +1,7 @@
 import { currentVersion, migrate, MIGRATIONS, type Migration } from '@/db/migrations';
 import { createRepos, RAW_RETENTION_MS } from '@/db/repos';
 import type { ManualAccountConfig } from '@/core/manual';
-import type { UsageSnapshot } from '@/core/types';
+import type { Meter, UsageSnapshot } from '@/core/types';
 import { memoryDriver } from '@/test-utils/sqlite';
 
 async function setup() {
@@ -298,6 +298,94 @@ describe('snapshots', () => {
       { at: Date.parse('2026-10-06T00:00:00.000Z'), value: 40 },
     ]);
   });
+
+  it('isolates burn samples by account, meter, scope, kind, unit and unlimited status in one read', async () => {
+    const { repos, db } = await setup();
+    const at = Date.parse('2026-10-06T12:00:00.000Z');
+    const earlier = at - 86_400_000;
+    const balance: Meter = {
+      id: 'credits',
+      label: 'Credits',
+      kind: { type: 'balance', value: 30, unit: 'USD' },
+      scope: { type: 'overall' },
+    };
+    const spend: Meter = {
+      id: 'spend',
+      label: 'Spend',
+      kind: { type: 'amount', used: 20, unit: 'USD' },
+      scope: { type: 'model', name: 'opus' },
+    };
+    const history: Meter[] = [
+      { ...balance, kind: { type: 'balance', value: 35, unit: 'USD' } },
+      { ...balance, kind: { type: 'balance', value: 350, unit: 'CNY' } },
+      { ...balance, kind: { type: 'balance', value: 350, unit: 'points' } },
+      { ...balance, kind: { type: 'amount', used: 0, unit: 'USD' } },
+      { ...balance, scope: { type: 'model', name: 'opus' } },
+      { ...balance, id: 'other' },
+      { ...spend, kind: { type: 'amount', used: 10, unit: 'USD' } },
+      { ...spend, kind: { type: 'amount', used: 1, unit: 'EUR' } },
+      { ...spend, kind: { type: 'amount', used: 1, limit: 100, unit: 'USD' } },
+      { ...spend, kind: { type: 'balance', value: 1, unit: 'USD' } },
+      { ...spend, scope: { type: 'overall' } },
+    ];
+    for (const accountId of ['a', 'other-account']) {
+      await repos.snapshots.save({
+        providerId: 'openrouter',
+        accountId,
+        fetchedAt: new Date(earlier).toISOString(),
+        status: { type: 'ok' },
+        meters: history,
+      });
+    }
+    await repos.snapshots.save({
+      providerId: 'openrouter',
+      accountId: 'a',
+      fetchedAt: new Date(at).toISOString(),
+      status: { type: 'ok' },
+      meters: [balance, spend],
+    });
+    const all = jest.spyOn(db, 'all');
+    expect(await repos.snapshots.recentMeterSamples('a', [balance, spend], 7, at)).toEqual({
+      credits: [
+        { at: earlier, value: 35 },
+        { at, value: 30 },
+      ],
+      'spend:opus': [
+        { at: earlier, value: 10 },
+        { at, value: 20 },
+      ],
+    });
+    expect(all).toHaveBeenCalledTimes(1);
+  });
+
+  it('bounds the burn sampling window on both sides of the observation time', async () => {
+    const { repos } = await setup();
+    const at = Date.parse('2026-10-06T12:00:00.000Z');
+    const current = snap('a', new Date(at).toISOString(), 42);
+    for (const daysAfter of [-8, -7, -1, 0, 1]) {
+      await repos.snapshots.save({
+        ...current,
+        fetchedAt: new Date(at + daysAfter * 86_400_000).toISOString(),
+      });
+    }
+    expect(await repos.snapshots.recentMeterSamples('a', current.meters, 7, at)).toEqual({
+      credits: [-7, -1, 0].map((daysAfter) => ({
+        at: at + daysAfter * 86_400_000,
+        value: 7.5,
+      })),
+    });
+  });
+
+  it.each([NaN, Infinity, -Infinity, Number.MAX_VALUE])(
+    'skips burn-history queries for an invalid observation time (%s)',
+    async (at) => {
+      const { repos, db } = await setup();
+      const all = jest.spyOn(db, 'all');
+      const current = snap('a', '2026-10-06T12:00:00.000Z', 42);
+      expect(await repos.snapshots.recentMeterSamples('a', current.meters, 7, at)).toEqual({});
+      expect(all).not.toHaveBeenCalled();
+    },
+  );
 
   it('prefers the latest snapshot with data over a newer failure', async () => {
     const { repos } = await setup();

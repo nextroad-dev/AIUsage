@@ -2,6 +2,24 @@
 // are translated at render time (registry notes, meter labels, service messages).
 // A test enforces coverage.
 export const zh: Record<string, string> = {
+  'Latest successful update {ago}': '最近成功更新：{ago}',
+  'No successful updates yet': '尚未成功更新',
+  'Up to date: {current}/{total} · Need refresh: {n}': '较新：{current}/{total} · 待刷新：{n}',
+  'Cached reading · {ago}': '缓存读数 · {ago}',
+  'Reading time unavailable': '读数时间不可用',
+  'No accounts were due for refresh.': '没有需要刷新的账号。',
+  'Retry after {time}': '请在 {time} 后重试',
+  'Open {name}': '打开 {name}',
+  'Retry failed accounts only': '仅重试失败账号',
+  'Refresh was skipped. Please wait before retrying.': '已跳过刷新，请稍候重试。',
+  'The service returned an error. Please try again later.': '服务返回错误，请稍后重试。',
+  'Read {time}': '读取于 {time}',
+  'Old data': '旧数据',
+  'Refresh failed': '刷新失败',
+  'Read time unknown': '读取时间未知',
+  'Enter a number greater than 0, or leave blank to clear.':
+    '请输入大于 0 的数字，或留空以清除设置。',
+  'Admin API key': 'Admin API Key',
   'API balance · AI Gateway API key': 'API 余额 · AI Gateway API Key',
   'Shows the API USD balance only, not Nano currency or subscription quota.':
     '仅显示 API 美元余额，不包含 Nano 代币或订阅额度。',
@@ -79,6 +97,9 @@ export const zh: Record<string, string> = {
   '{meter} at {pct}': '{meter}已用 {pct}',
   '{name}: resets in {time}.': '{name}：{time}后重置。',
   '{meter} has reset': '{meter}已重置',
+  '{meter} reset time reached': '预计{meter}已到重置时间',
+  '{name}: the expected reset time has arrived. Refresh to confirm your quota.':
+    '{name}：预计已到重置时间，请刷新确认额度。',
   'Codex quota reset early': 'Codex 额度已提前重置',
   'Show details': '展开详情',
   Quota: '额度',

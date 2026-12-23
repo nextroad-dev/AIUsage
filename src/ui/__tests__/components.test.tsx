@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { Dimensions, StyleSheet } from 'react-native';
 
 import type { Meter, UsageSnapshot } from '@/core/types';
@@ -89,23 +89,105 @@ describe('AccountCard', () => {
       expect(screen.getByText('3h12m')).toBeTruthy();
       expect(screen.queryByText('Resets in 3h 12m')).toBeNull();
     } finally {
-      Dimensions.set({ window });
+      await act(() => Dimensions.set({ window }));
     }
   });
 
-  it('keeps showing the last data without a staleness badge', async () => {
+  it('keeps the last reading while clearly marking it as cached and explaining the safe failure', async () => {
     const v = view({
-      snapshot: snapshot([pct('session', 40)]),
+      snapshot: { ...snapshot([pct('session', 40)]), fetchedAt: '2026-10-06T09:00:00Z' },
       health: {
         accountId: 'a',
         failures: 2,
         statusType: 'stale',
-        lastSuccessAt: NOW.getTime() - 3 * 3_600_000,
+        lastSuccessAt: NOW.getTime(),
+        errorKind: 'network',
+        errorMessage: 'Authorization: secret-value',
       },
     });
     await render(<AccountCard view={v} now={NOW} onPress={() => {}} />);
     expect(screen.queryByText(/Offline/)).toBeNull();
     expect(screen.getByText(/5-hour window/)).toBeTruthy();
+    expect(screen.getByText('40%')).toBeTruthy();
+    expect(screen.getByText('Cached reading · 3h ago')).toBeTruthy();
+    expect(screen.getByText('Could not reach the service.')).toBeTruthy();
+    expect(screen.queryByText(/secret-value/)).toBeNull();
+  });
+
+  it('marks an old successful snapshot by its observation time, not a newer health timestamp', async () => {
+    const v = view({
+      snapshot: { ...snapshot([pct('weekly', 60)]), fetchedAt: '2026-10-06T05:00:00Z' },
+      health: { accountId: 'a', failures: 0, statusType: 'ok', lastSuccessAt: NOW.getTime() },
+    });
+    await render(<AccountCard view={v} now={NOW} onPress={() => {}} />);
+    expect(screen.getByText('Cached reading · 7h ago')).toBeTruthy();
+    expect(screen.getByText('60%')).toBeTruthy();
+    expect(screen.queryByText('Could not reach the service.')).toBeNull();
+  });
+
+  it('handles an invalid reading time and untrusted first-load failures without exposing raw errors', async () => {
+    const { rerender } = await render(
+      <AccountCard
+        view={view({ snapshot: { ...snapshot([pct('weekly', 30)]), fetchedAt: 'invalid' } })}
+        now={NOW}
+        onPress={() => {}}
+      />,
+    );
+    expect(screen.getByText('Reading time unavailable')).toBeTruthy();
+    expect(screen.queryByText(/NaN/)).toBeNull();
+    await rerender(
+      <AccountCard
+        view={view({
+          health: {
+            accountId: 'a',
+            failures: 1,
+            statusType: 'error',
+            errorKind: 'server',
+            errorMessage: 'secret-response',
+          },
+        })}
+        now={NOW}
+        onPress={() => {}}
+      />,
+    );
+    expect(screen.getByText('The service returned an error. Please try again later.')).toBeTruthy();
+    expect(screen.queryByText('secret-response')).toBeNull();
+    expect(screen.queryByText(/Cached reading/)).toBeNull();
+  });
+
+  it('does not label intentionally paused or historical readings as refresh failures', async () => {
+    const old = { ...snapshot([pct('weekly', 35)]), fetchedAt: '2026-10-01T12:00:00Z' };
+    const { rerender } = await render(
+      <AccountCard view={view({ paused: true, snapshot: old })} now={NOW} onPress={() => {}} />,
+    );
+    expect(screen.getByText('Paused')).toBeTruthy();
+    expect(screen.queryByText(/Cached reading/)).toBeNull();
+    await rerender(
+      <AccountCard view={view({ source: 'legacy', snapshot: old })} now={NOW} onPress={() => {}} />,
+    );
+    expect(screen.getByText(/Historical account/)).toBeTruthy();
+    expect(screen.queryByText(/Cached reading/)).toBeNull();
+  });
+
+  it('explains a first network failure even when no cached reading exists', async () => {
+    await render(
+      <AccountCard
+        view={view({
+          health: {
+            accountId: 'a',
+            failures: 1,
+            statusType: 'stale',
+            errorKind: 'network',
+            errorMessage: 'secret',
+          },
+        })}
+        now={NOW}
+        onPress={() => {}}
+      />,
+    );
+    expect(screen.getByText('Could not reach the service.')).toBeTruthy();
+    expect(screen.queryByText('No usage data.')).toBeNull();
+    expect(screen.queryByText('secret')).toBeNull();
   });
 
   it('prompts to sign in again when the login expired', async () => {
@@ -189,7 +271,7 @@ describe('AccountCard', () => {
       expect(screen.getByText('3小时 12分后重置')).toBeTruthy();
       expect(screen.getByText(/只读/)).toBeTruthy();
     } finally {
-      setLocale('en');
+      await act(() => setLocale('en'));
     }
   });
 });

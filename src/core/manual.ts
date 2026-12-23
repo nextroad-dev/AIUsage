@@ -1,4 +1,4 @@
-import type { Meter, UsageSnapshot } from './types';
+import type { Meter, UsageSnapshot } from "./types";
 
 /**
  * Manual mode: the user declares plan + limits + reset anchor and records usage.
@@ -6,10 +6,10 @@ import type { Meter, UsageSnapshot } from './types';
  * reset boundary no longer counts.
  */
 export type ResetWindow =
-  | { type: 'rolling'; hours: number } // e.g. 5-hour session, anchored at `anchor`
-  | { type: 'daily' } // every 24h at the anchor's time of day
-  | { type: 'weekly' } // every 7 days from the anchor
-  | { type: 'monthly' }; // same day-of-month as the anchor (clamped to month length)
+  | { type: "rolling"; hours: number } // e.g. 5-hour session, anchored at `anchor`
+  | { type: "daily" } // every 24h at the anchor's time of day
+  | { type: "weekly" } // every 7 days from the anchor
+  | { type: "monthly" }; // same day-of-month as the anchor (clamped to month length)
 
 export interface ManualMeterConfig {
   id: string;
@@ -45,7 +45,14 @@ function addMonthsClamped(base: Date, months: number): Date {
   const y = base.getUTCFullYear();
   const m = base.getUTCMonth() + months;
   const target = new Date(
-    Date.UTC(y, m, 1, base.getUTCHours(), base.getUTCMinutes(), base.getUTCSeconds()),
+    Date.UTC(
+      y,
+      m,
+      1,
+      base.getUTCHours(),
+      base.getUTCMinutes(),
+      base.getUTCSeconds(),
+    ),
   );
   const lastDay = new Date(
     Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0),
@@ -62,39 +69,56 @@ export function resetBounds(
 ): { prev: Date; next: Date } {
   const anchor = new Date(anchorIso);
   const t = now.getTime();
-  if (window.type === 'monthly') {
+  if (window.type === "monthly") {
     const monthsDiff =
       (now.getUTCFullYear() - anchor.getUTCFullYear()) * 12 +
       (now.getUTCMonth() - anchor.getUTCMonth());
     let k = monthsDiff;
     while (addMonthsClamped(anchor, k).getTime() > t) k -= 1;
-    while (addMonthsClamped(anchor, k + 1).getTime() <= t) k += 1;
-    return { prev: addMonthsClamped(anchor, k), next: addMonthsClamped(anchor, k + 1) };
+    // k starts in now's calendar month and only moves backwards. Its following reset is
+    // therefore already later than now once the previous boundary has been found.
+    return {
+      prev: addMonthsClamped(anchor, k),
+      next: addMonthsClamped(anchor, k + 1),
+    };
   }
   const period =
-    window.type === 'rolling' ? window.hours * 3_600_000 : window.type === 'daily' ? DAY : 7 * DAY;
+    window.type === "rolling"
+      ? window.hours * 3_600_000
+      : window.type === "daily"
+        ? DAY
+        : 7 * DAY;
   const k = Math.floor((t - anchor.getTime()) / period);
   const prev = anchor.getTime() + k * period;
   return { prev: new Date(prev), next: new Date(prev + period) };
 }
 
-export function nextReset(window: ResetWindow, anchorIso: string, now: Date): Date {
+export function nextReset(
+  window: ResetWindow,
+  anchorIso: string,
+  now: Date,
+): Date {
   return resetBounds(window, anchorIso, now).next;
 }
 
-export function manualMeters(config: ManualAccountConfig, state: ManualState, now: Date): Meter[] {
+export function manualMeters(
+  config: ManualAccountConfig,
+  state: ManualState,
+  now: Date,
+): Meter[] {
   return config.meters.map((c) => {
     const { prev, next } = resetBounds(c.window, c.anchor, now);
     const entry = state[c.id];
-    const used = entry && Date.parse(entry.recordedAt) >= prev.getTime() ? entry.used : 0;
-    const kind: Meter['kind'] = c.percent
-      ? { type: 'percent', used }
-      : { type: 'amount', used, limit: c.limit, unit: c.unit };
+    const used =
+      entry && Date.parse(entry.recordedAt) >= prev.getTime() ? entry.used : 0;
+    const kind: Meter["kind"] = c.percent
+      ? { type: "percent", used }
+      : { type: "amount", used, limit: c.limit, unit: c.unit };
     return {
       id: c.id,
       label: c.label,
       kind,
-      scope: c.model ? { type: 'model', name: c.model } : { type: 'overall' },
+      scope: c.model ? { type: "model", name: c.model } : { type: "overall" },
       resetsAt: next.toISOString(),
     };
   });
@@ -113,7 +137,7 @@ export function manualSnapshot(
     plan: config.planName,
     fetchedAt: now.toISOString(),
     meters: manualMeters(config, state, now),
-    status: { type: 'manual' },
+    status: { type: "manual" },
   };
 }
 
@@ -126,7 +150,13 @@ export function recordUsage(
 ): ManualState {
   const { prev } = resetBounds(config.window, config.anchor, now);
   const existing = state[config.id];
-  const current = existing && Date.parse(existing.recordedAt) >= prev.getTime() ? existing.used : 0;
-  const used = 'set' in change ? change.set : current + change.add;
-  return { ...state, [config.id]: { used: Math.max(0, used), recordedAt: now.toISOString() } };
+  const current =
+    existing && Date.parse(existing.recordedAt) >= prev.getTime()
+      ? existing.used
+      : 0;
+  const used = "set" in change ? change.set : current + change.add;
+  return {
+    ...state,
+    [config.id]: { used: Math.max(0, used), recordedAt: now.toISOString() },
+  };
 }

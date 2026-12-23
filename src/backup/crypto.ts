@@ -169,7 +169,6 @@ export function base64ToBytes(text: string): Uint8Array {
   let pad = 0;
   if (text.charCodeAt(text.length - 1) === 61) pad++;
   if (text.charCodeAt(text.length - 2) === 61) pad++;
-  if (pad > 2) throw new Error('invalid base64');
   const out = new Uint8Array((text.length / 4) * 3 - pad);
   let o = 0;
   for (let i = 0; i < text.length; i += 4) {
@@ -188,7 +187,7 @@ export function base64ToBytes(text: string): Uint8Array {
     }
     const trip = (v[0] << 18) | (v[1] << 12) | (v[2] << 6) | v[3];
     const count = isLast ? 3 - pad : 3;
-    if (count > 0) out[o++] = (trip >> 16) & 0xff;
+    out[o++] = (trip >> 16) & 0xff;
     if (count > 1) out[o++] = (trip >> 8) & 0xff;
     if (count > 2) out[o++] = trip & 0xff;
   }

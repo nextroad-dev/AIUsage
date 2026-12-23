@@ -6,6 +6,8 @@ import { Radius, Spacing } from '@/constants/theme';
 import { formatAgo, formatPlan } from '@/core/format';
 import { usedFraction, visibleMeters } from '@/core/meter-utils';
 import type { Meter } from '@/core/types';
+import { accountFreshness } from '@/data/freshness';
+import { safeRefreshMessage } from '@/data/refresh-summary';
 import { deriveStatus, type AccountView } from '@/data/summary';
 import { useTheme } from '@/hooks/use-theme';
 import { useT } from '@/i18n';
@@ -53,7 +55,33 @@ export function AccountCard({
   const theme = useTheme();
   const [expanded, setExpanded] = useState(false);
   const status = deriveStatus(view);
+  const freshness = accountFreshness(view, now.getTime());
+  const failureKind =
+    view.health?.errorKind ??
+    (status.kind === 'authExpired'
+      ? 'invalid-credential'
+      : status.kind === 'unsupported'
+        ? 'unsupported'
+        : status.kind === 'stale'
+          ? 'network'
+          : undefined);
+  const failureMessage =
+    freshness.kind === 'failed' || (freshness.kind === 'stale' && status.kind === 'stale')
+      ? safeRefreshMessage(failureKind, status.message)
+      : undefined;
   const meters = visibleMeters(view.snapshot?.meters ?? []);
+  const readingLabel =
+    freshness.kind === 'stale' || freshness.kind === 'failed'
+      ? freshness.observedAt !== undefined
+        ? t('Cached reading · {ago}', {
+            ago: formatAgo(freshness.observedAt, now.getTime(), t),
+          })
+        : meters.length > 0
+          ? t('Reading time unavailable')
+          : undefined
+      : freshness.kind === 'missing' && meters.length > 0
+        ? t('Reading time unavailable')
+        : undefined;
   // a relay is known by its own site name, not the generic "API relay"
   const name =
     view.meta?.id === 'relay' ? view.account.label : (view.meta?.name ?? view.account.providerId);
@@ -135,7 +163,10 @@ export function AccountCard({
                 </View>
               ) : null}
               <View style={styles.badgeWrap}>
-                <StatusBadge status={status} now={now} />
+                <StatusBadge
+                  status={{ ...status, lastSuccessAt: freshness.observedAt }}
+                  now={now}
+                />
               </View>
             </View>
           </View>
@@ -158,18 +189,19 @@ export function AccountCard({
                 ? t('Open this account to sign in again.')
                 : status.kind === 'pending'
                   ? t('Tap refresh to load usage.')
-                  : status.message
-                    ? t(status.message)
+                  : failureMessage
+                    ? t(failureMessage)
                     : t('No usage data.')}
             </ThemedText>
           )}
-          {status.lastSuccessAt &&
-          (status.kind === 'stale' ||
-            status.kind === 'error' ||
-            status.kind === 'authExpired' ||
-            now.getTime() - status.lastSuccessAt > 6 * 60 * 60 * 1000) ? (
+          {readingLabel ? (
             <ThemedText type="caption" themeColor="textSecondary">
-              {t('Updated {ago}', { ago: formatAgo(status.lastSuccessAt, now.getTime(), t) })}
+              {readingLabel}
+            </ThemedText>
+          ) : null}
+          {meters.length > 0 && failureMessage ? (
+            <ThemedText type="caption" themeColor="textSecondary">
+              {t(failureMessage)}
             </ThemedText>
           ) : null}
           {footer}

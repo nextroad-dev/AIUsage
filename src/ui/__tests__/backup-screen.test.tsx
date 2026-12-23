@@ -13,6 +13,7 @@ const mockRestoreBackupPayload = jest.fn();
 const mockInvalidate = jest.fn(async () => undefined);
 const mockLoadViews = jest.fn(async (..._args: unknown[]): Promise<unknown[]> => []);
 const mockSyncWidget = jest.fn(async (..._args: unknown[]): Promise<void> => undefined);
+const mockReconcileSchedules = jest.fn(async (..._args: unknown[]) => ({ sent: 0 }));
 const mockRepos = { marker: 'repos' };
 const mockCredentials = { marker: 'credentials' };
 const mockAccounts = { marker: 'accounts' };
@@ -20,6 +21,7 @@ const mockServices = {
   repos: mockRepos,
   credentials: mockCredentials,
   accounts: mockAccounts,
+  cycleDeps: { marker: 'cycleDeps' },
 };
 
 jest.mock('@/backup/archive', () => ({
@@ -42,6 +44,9 @@ jest.mock('@/data/load', () => ({
 }));
 jest.mock('@/widgets/sync', () => ({
   syncWidget: (...args: unknown[]) => mockSyncWidget(...args),
+}));
+jest.mock('@/data/alert-schedules', () => ({
+  reconcileAlertSchedules: (...args: unknown[]) => mockReconcileSchedules(...args),
 }));
 
 function inspectionFixture(): BackupInspection {
@@ -151,6 +156,7 @@ describe('BackupSettingsScreen', () => {
       inspectionFixture().payload,
       'merge',
     );
+    expect(mockReconcileSchedules).toHaveBeenCalledWith(mockServices.cycleDeps);
     expect(mockInvalidate).toHaveBeenCalledWith({ queryKey: ['views'] });
     expect(mockInvalidate).toHaveBeenCalledWith({ queryKey: ['alertSettings'] });
     expect(mockInvalidate).toHaveBeenCalledWith({ queryKey: ['currencyDisplay'] });
@@ -187,6 +193,21 @@ describe('BackupSettingsScreen', () => {
         'replace',
       ),
     );
+  });
+
+  it('reconciles actual local state after a partially failed restore', async () => {
+    mockRestoreBackupPayload.mockRejectedValueOnce(new Error('partial restore'));
+    await render(<BackupSettingsScreen />);
+    await fireEvent.press(screen.getByRole('radio', { name: 'Restore' }));
+    await fireEvent.changeText(screen.getByLabelText('Backup text'), 'encrypted-json');
+    await fireEvent.changeText(screen.getByLabelText('Backup password'), 'secret1');
+    await fireEvent.press(screen.getByText('Restore backup'));
+    await waitFor(() =>
+      expect(mockReconcileSchedules).toHaveBeenCalledWith(mockServices.cycleDeps),
+    );
+    expect(screen.getByText('Could not restore the backup. Please try again.')).toBeTruthy();
+    expect(mockInvalidate).toHaveBeenCalledWith({ queryKey: ['views'] });
+    expect(screen.queryByText('Restored 2 accounts')).toBeNull();
   });
 
   it('shows a clear message when the password is wrong', async () => {

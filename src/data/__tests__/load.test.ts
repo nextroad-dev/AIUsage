@@ -1,3 +1,4 @@
+import type { Meter } from '@/core/types';
 import { loadView, loadViews } from '@/data/load';
 import { newId } from '@/data/ids';
 import { setAccountPaused, setManualRenewal, setPrice } from '@/data/prices';
@@ -13,6 +14,26 @@ describe('loadViews', () => {
     const db = memoryDriver();
     await migrate(db);
     return createRepos(db);
+  }
+
+  async function setupBurnAccount() {
+    const repos = await setup();
+    await repos.accounts.create({
+      id: 'burn',
+      providerId: 'poe',
+      label: 'Burn',
+      authMethod: 'apiKey',
+      createdAt: 1,
+    });
+    const save = (at: number, meters: Meter[]) =>
+      repos.snapshots.save({
+        providerId: 'poe',
+        accountId: 'burn',
+        fetchedAt: new Date(at).toISOString(),
+        status: { type: 'ok' },
+        meters,
+      });
+    return { repos, save };
   }
 
   it('combines accounts, provider metadata, snapshots and health', async () => {
@@ -357,6 +378,129 @@ describe('loadViews', () => {
     expect(a.burnStats?.spend?.daysLeft).toBeUndefined();
     expect(m.source).toBe('legacy');
     expect(m.burnStats).toBeUndefined();
+  });
+
+  it('keeps the observed seven-day burn stable across local reloads, top-ups and resets', async () => {
+    const { repos, save } = await setupBurnAccount();
+    const observedAt = new Date(2026, 9, 6, 12).getTime();
+    const day = 86_400_000;
+    for (const sample of [
+      { daysAgo: 8, balance: 1_000, spend: 0 }, // outside the observed seven-day window
+      { daysAgo: 7, balance: 100, spend: 20 },
+      { daysAgo: 5, balance: 80, spend: 40 }, // 20 spent
+      { daysAgo: 4, balance: 130, spend: 0 }, // top-up / reset, neither is spend
+      { daysAgo: 0, balance: 90, spend: 40 }, // 40 spent
+    ]) {
+      await save(observedAt - sample.daysAgo * day, [
+        {
+          id: 'credits',
+          label: 'Credits',
+          kind: { type: 'balance', value: sample.balance, unit: 'USD' },
+          scope: { type: 'overall' },
+        },
+        {
+          id: 'spend',
+          label: 'Spend',
+          kind: { type: 'amount', used: sample.spend, unit: 'USD' },
+          scope: { type: 'overall' },
+        },
+      ]);
+    }
+    const recent = jest.spyOn(repos.snapshots, 'recentMeterSamples');
+    const fresh = (await loadView(repos, 'burn', new Date(observedAt)))!;
+    expect(fresh.burnStats).toEqual({
+      credits: { todayBurn: 40, dailyAvg: 60 / 7, daysLeft: 10.5, unit: 'USD' },
+      spend: { todayBurn: 40, dailyAvg: 60 / 7, unit: 'USD' },
+    });
+    const sameDay = (await loadViews(repos, new Date(observedAt + 3_600_000)))[0];
+    expect(sameDay.burnStats).toEqual(fresh.burnStats);
+    const trailing = {
+      credits: { dailyAvg: 60 / 7, daysLeft: 10.5, unit: 'USD' },
+      spend: { dailyAvg: 60 / 7, unit: 'USD' },
+    };
+    for (const daysLater of [1, 6, 30]) {
+      const now = new Date(observedAt + daysLater * day);
+      expect((await loadView(repos, 'burn', now))?.burnStats).toEqual(trailing);
+      expect((await loadViews(repos, now))[0].burnStats).toEqual(trailing);
+    }
+    expect(recent).toHaveBeenCalled();
+    expect(
+      recent.mock.calls.every(
+        ([id, , days, at]) => id === 'burn' && days === 7 && at === observedAt,
+      ),
+    ).toBe(true);
+  });
+
+  it.each(['CNY', 'points'])('isolates burn history when the unit changes to %s', async (unit) => {
+    const { repos, save } = await setupBurnAccount();
+    for (const sample of [
+      { daysAgo: 3, balance: 1_000, spend: 0, unit: 'USD' },
+      { daysAgo: 1, balance: 60, spend: 100, unit },
+      { daysAgo: 0, balance: 30, spend: 110, unit },
+    ]) {
+      await save(NOW.getTime() - sample.daysAgo * 86_400_000, [
+        {
+          id: 'credits',
+          label: 'Credits',
+          kind: { type: 'balance', value: sample.balance, unit: sample.unit },
+          scope: { type: 'overall' },
+        },
+        {
+          id: 'spend',
+          label: 'Spend',
+          kind: { type: 'amount', used: sample.spend, unit: sample.unit },
+          scope: { type: 'overall' },
+        },
+      ]);
+    }
+    expect((await loadView(repos, 'burn', NOW))?.burnStats).toEqual({
+      credits: { todayBurn: 30, dailyAvg: 30, daysLeft: 1, unit },
+      spend: { todayBurn: 10, dailyAvg: 10, unit },
+    });
+  });
+
+  it('does not gain enough history for an average just by remaining offline', async () => {
+    const { repos, save } = await setupBurnAccount();
+    for (const [hoursAgo, value] of [
+      [2, 12],
+      [0, 10],
+    ]) {
+      await save(NOW.getTime() - hoursAgo * 3_600_000, [
+        {
+          id: 'credits',
+          label: 'Credits',
+          kind: { type: 'balance', value, unit: 'USD' },
+          scope: { type: 'overall' },
+        },
+      ]);
+    }
+    expect((await loadView(repos, 'burn', NOW))?.burnStats).toEqual({
+      credits: { todayBurn: 2, unit: 'USD' },
+    });
+    const later = new Date(NOW.getTime() + 30 * 86_400_000);
+    expect((await loadView(repos, 'burn', later))?.burnStats).toEqual({});
+  });
+
+  it('does not substitute the wall clock for an invalid observation timestamp', async () => {
+    const { repos } = await setupBurnAccount();
+    jest.spyOn(repos.snapshots, 'latest').mockResolvedValue({
+      providerId: 'poe',
+      accountId: 'burn',
+      fetchedAt: 'not-a-date',
+      status: { type: 'ok' },
+      meters: [
+        {
+          id: 'credits',
+          label: 'Credits',
+          kind: { type: 'balance', value: 10, unit: 'USD' },
+          scope: { type: 'overall' },
+        },
+      ],
+    });
+    const recent = jest.spyOn(repos.snapshots, 'recentMeterSamples');
+    expect((await loadView(repos, 'burn', NOW))?.burnStats).toBeUndefined();
+    expect((await loadViews(repos, NOW))[0].burnStats).toBeUndefined();
+    expect(recent).not.toHaveBeenCalled();
   });
 });
 

@@ -103,6 +103,101 @@ describe('SubscriptionSection', () => {
     });
   });
 
+  describe.each([
+    ['monthly', 'Monthly price', 'Yearly', 'yearly', 'Yearly price'],
+    ['yearly', 'Yearly price', 'Monthly', 'monthly', 'Monthly price'],
+  ] as const)('%s price input protection', (cycle, label, nextCycleLabel, nextCycle, nextLabel) => {
+    it.each(['Infinity', 'NaN', '-1', '0', '12 USD', '1,234.56', '1.234,56'])(
+      'shows an inline error without changing the saved price for %j',
+      async (text) => {
+        const onSavePrice = jest.fn();
+        await render(
+          <SubscriptionSection
+            price={{ amount: 10, currency: 'USD', cycle }}
+            onSavePrice={onSavePrice}
+            onSaveManualRenewal={noop}
+          />,
+        );
+        const input = screen.getByLabelText(label);
+        await fireEvent.changeText(input, text);
+        await fireEvent(input, 'submitEditing');
+        await fireEvent(input, 'blur');
+        expect(onSavePrice).not.toHaveBeenCalled();
+        expect(screen.getByRole('alert').props.children).toBe(
+          'Enter a number greater than 0, or leave blank to clear.',
+        );
+        expect(screen.getByLabelText(label).props.value).toBe(text);
+      },
+    );
+
+    it('protects the saved price during currency/cycle changes and saves the corrected draft once', async () => {
+      const onSavePrice = jest.fn();
+      await render(
+        <SubscriptionSection
+          price={{ amount: 10, currency: 'USD', cycle }}
+          onSavePrice={onSavePrice}
+          onSaveManualRenewal={noop}
+        />,
+      );
+      await fireEvent.changeText(screen.getByLabelText(label), '12 USD');
+      await fireEvent.press(screen.getByRole('radio', { name: nextCycleLabel }));
+      await fireEvent.press(screen.getByRole('radio', { name: 'CNY ¥' }));
+      await fireEvent(screen.getByLabelText(nextLabel), 'blur');
+      expect(onSavePrice).not.toHaveBeenCalled();
+      expect(screen.getByRole('alert')).toBeTruthy();
+      expect(screen.getByRole('radio', { name: nextCycleLabel, checked: true })).toBeTruthy();
+      expect(screen.getByRole('radio', { name: 'CNY ¥', checked: true })).toBeTruthy();
+
+      const input = screen.getByLabelText(nextLabel);
+      await fireEvent.changeText(input, '12,50');
+      expect(screen.queryByRole('alert')).toBeNull();
+      await fireEvent(input, 'submitEditing');
+      await fireEvent(input, 'blur');
+      expect(onSavePrice).toHaveBeenCalledTimes(1);
+      expect(onSavePrice).toHaveBeenCalledWith({
+        amount: 12.5,
+        currency: 'CNY',
+        cycle: nextCycle,
+      });
+    });
+
+    it.each(['', ' \t\n '])('only deletes the saved price for blank input: %j', async (text) => {
+      const onSavePrice = jest.fn();
+      await render(
+        <SubscriptionSection
+          price={{ amount: 10, currency: 'USD', cycle }}
+          onSavePrice={onSavePrice}
+          onSaveManualRenewal={noop}
+        />,
+      );
+      const input = screen.getByLabelText(label);
+      await fireEvent.changeText(input, text);
+      await fireEvent(input, 'submitEditing');
+      await fireEvent(input, 'blur');
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(onSavePrice).toHaveBeenCalledTimes(1);
+      expect(onSavePrice).toHaveBeenCalledWith(null);
+    });
+
+    it('does not rewrite the saved price when invalid input is corrected to its original value', async () => {
+      const onSavePrice = jest.fn();
+      await render(
+        <SubscriptionSection
+          price={{ amount: 10, currency: 'USD', cycle }}
+          onSavePrice={onSavePrice}
+          onSaveManualRenewal={noop}
+        />,
+      );
+      const input = screen.getByLabelText(label);
+      await fireEvent.changeText(input, '0');
+      await fireEvent(input, 'blur');
+      await fireEvent.changeText(input, '10.00');
+      await fireEvent(input, 'submitEditing');
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(onSavePrice).not.toHaveBeenCalled();
+    });
+  });
+
   it('validates and saves a manual renewal date when the provider reports none', async () => {
     const onSaveManualRenewal = jest.fn();
     await render(
