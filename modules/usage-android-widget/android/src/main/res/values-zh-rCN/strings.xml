@@ -2,4 +2,6 @@
     <string name="usage_widget_name">AI Usage</string>
     <string name="usage_widget_description">在桌面一眼查看 AI 订阅剩余额度与重置时间。</string>
     <string name="usage_widget_empty">打开 AI Usage 添加账号。</string>
+    <string name="usage_widget_stale">旧数据</string>
+    <string name="usage_widget_refresh_failed">刷新失败</string>
 </resources>

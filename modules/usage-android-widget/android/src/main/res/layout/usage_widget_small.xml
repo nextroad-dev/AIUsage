@@ -40,6 +40,17 @@
             android:textSize="10sp" />
     </LinearLayout>
 
+    <TextView
+        android:id="@+id/small_freshness"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:textColor="#9BA1AC"
+        android:textSize="9sp"
+        android:visibility="gone" />
+
     <LinearLayout
         android:id="@+id/small_meter1"
         android:layout_width="match_parent"

@@ -2,4 +2,6 @@
     <string name="usage_widget_name">AI Usage</string>
     <string name="usage_widget_description">Remaining quota of your AI subscriptions at a glance.</string>
     <string name="usage_widget_empty">Open AI Usage to add an account.</string>
+    <string name="usage_widget_stale">Old data</string>
+    <string name="usage_widget_refresh_failed">Refresh failed</string>
 </resources>

@@ -105,6 +105,7 @@ class UsageWidgetProvider : AppWidgetProvider() {
 private const val PREFS_NAME = "usage_android_widget"
 private const val KEY_PAYLOAD = "payload"
 private const val MEDIUM_MIN_WIDTH_DP = 220
+private const val STALE_AFTER_MS = 6L * 60L * 60L * 1000L
 
 private data class MeterData(
   val short: String,
@@ -118,6 +119,7 @@ private data class MeterData(
 private data class AccountData(
   val name: String,
   val meters: List<MeterData>,
+  val readHint: String = "",
 )
 
 private data class PayloadData(
@@ -182,6 +184,12 @@ private fun readPayload(context: Context, nowMs: Long): PayloadData? {
     val accounts = ArrayList<AccountData>()
     val rawDueLabel = root.optString("dueLabel", "")
     val dueLabel = rawDueLabel.ifEmpty { "Due" }
+    val staleLabel = root.optString("staleLabel", "").ifEmpty {
+      context.getString(R.string.usage_widget_stale)
+    }
+    val failedLabel = root.optString("failedLabel", "").ifEmpty {
+      context.getString(R.string.usage_widget_refresh_failed)
+    }
     val accountsJson = root.optJSONArray("accounts")
     if (accountsJson != null) {
       var i = 0
@@ -201,7 +209,9 @@ private fun readPayload(context: Context, nowMs: Long): PayloadData? {
           if (meters.isNotEmpty()) {
             val fallbackName = context.getString(R.string.usage_widget_name)
             val name = accountJson.optString("name", "").trim().ifEmpty { fallbackName }
-            accounts.add(AccountData(name, meters))
+            accounts.add(
+              AccountData(name, meters, accountReadHint(accountJson, nowMs, staleLabel, failedLabel)),
+            )
           }
         }
         i++
@@ -217,6 +227,32 @@ private fun readPayload(context: Context, nowMs: Long): PayloadData? {
     )
   } catch (_: Exception) {
     null
+  }
+}
+
+private fun accountReadHint(
+  json: JSONObject,
+  nowMs: Long,
+  staleLabel: String,
+  failedLabel: String,
+): String {
+  val freshness = json.optString("freshness", "")
+  val freshnessText = json.optString("freshnessText", "")
+  val lastReadText = json.optString("lastReadText", "")
+  val observedAt = json.optDouble("observedAt", Double.NaN)
+  val hasObservation = observedAt.isFinite() && observedAt >= 0.0 && observedAt <= nowMs.toDouble()
+  val staleAt = json.optDouble("staleAt", Double.NaN).let {
+    if (it.isFinite() && it > 0.0) it else observedAt + STALE_AFTER_MS + 1L
+  }
+  // The root updatedAt is the payload build time, not a provider observation. Old version-1
+  // payloads have no per-account time; never manufacture a "last read" from that root field.
+  return when {
+    freshness == "failed" -> freshnessText.ifEmpty { failedLabel }
+    freshness == "stale" -> freshnessText.ifEmpty { staleLabel }
+    hasObservation && staleAt <= nowMs.toDouble() -> staleLabel
+    freshnessText.isNotEmpty() -> freshnessText
+    hasObservation -> lastReadText
+    else -> ""
   }
 }
 
@@ -275,6 +311,9 @@ private fun bindSmallWidget(context: Context, manager: AppWidgetManager, widgetI
     appPendingIntent(context, refresh = true, requestCode = 2),
   )
   views.setTextViewText(R.id.small_title, top?.name ?: context.getString(R.string.usage_widget_name))
+  val readHint = top?.readHint.orEmpty()
+  views.setViewVisibility(R.id.small_freshness, if (readHint.isEmpty()) View.GONE else View.VISIBLE)
+  views.setTextViewText(R.id.small_freshness, readHint)
 
   if (payload != null) {
     views.setViewVisibility(R.id.small_refresh, View.VISIBLE)
@@ -354,6 +393,7 @@ private fun bindMediumWidget(context: Context, manager: AppWidgetManager, widget
           meter = meter,
           resetsLabel = resetsLabel,
           dueLabel = dueLabel,
+          readHint = account.readHint,
         )
       }
     }
@@ -399,6 +439,7 @@ private fun bindMeterSlot(
   meter: MeterData,
   resetsLabel: String,
   dueLabel: String,
+  readHint: String = "",
 ) {
   views.setTextViewText(labelId, meter.short)
   views.setTextViewText(pctId, meter.pctText)
@@ -406,13 +447,16 @@ private fun bindMeterSlot(
   bindBar(views, barGoodId, barWarnId, barBadId, meter.level, progressFor(meter.used))
 
   val isDue = meter.isDue || (dueLabel.isNotEmpty() && meter.resetText == dueLabel)
-  val hint =
+  val resetHint =
     when {
       meter.resetText.isEmpty() -> ""
       isDue -> meter.resetText
       resetsLabel.isEmpty() -> meter.resetText
       else -> "$resetsLabel ${meter.resetText}"
     }
+  // Reuse the medium row's existing hint line so three accounts still fit. Due remains visible
+  // alongside the account warning/observation, and readings are never changed by these labels.
+  val hint = listOf(readHint, resetHint).filter { it.isNotEmpty() }.joinToString(" · ")
   if (hint.isEmpty()) {
     views.setViewVisibility(resetId, View.GONE)
   } else {
