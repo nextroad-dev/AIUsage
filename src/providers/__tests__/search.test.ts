@@ -19,6 +19,23 @@ describe('provider search', () => {
     expect(names('command-goat')).toEqual(['Command Code']);
   });
 
+  it.each([
+    ['nano gpt', 'nanogpt'],
+    ['nano-gpt.com', 'nanogpt'],
+    ['NOVITA AI', 'novita'],
+    ['novita.ai', 'novita'],
+    ['Venice AI', 'venice'],
+    ['venice.ai', 'venice'],
+    ['AI ML API', 'aimlapi'],
+    ['AI/ML', 'aimlapi'],
+    ['aimlapi.com', 'aimlapi'],
+    ['vercel', 'vercel-ai-gateway'],
+    ['ai gateway', 'vercel-ai-gateway'],
+    ['ai-gateway.vercel.sh', 'vercel-ai-gateway'],
+  ])('finds the API platform alias %s', (query, id) => {
+    expect(matchProviders(connectable, query).map((p) => p.id)).toEqual([id]);
+  });
+
   it('returns nothing for an unknown provider', () => {
     expect(names('no-such-provider')).toEqual([]);
   });

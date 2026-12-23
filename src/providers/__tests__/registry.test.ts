@@ -25,13 +25,18 @@ const active = [
   'opencode-go',
   'siliconflow',
   '302-ai',
+  'nanogpt',
+  'novita',
+  'venice',
+  'aimlapi',
+  'vercel-ai-gateway',
   'custom-spec',
 ];
 
 describe('OAuth/API-key-only provider registry', () => {
-  it('keeps 33 unique identities, including unsupported historical metadata', () => {
-    expect(providers).toHaveLength(33);
-    expect(new Set(providers.map((p) => p.id)).size).toBe(33);
+  it('keeps 38 unique identities, including unsupported historical metadata', () => {
+    expect(providers).toHaveLength(38);
+    expect(new Set(providers.map((p) => p.id)).size).toBe(38);
     for (const id of ['command-goat', 'deepseek', 'opencode', 'opencode-go', 'claude', 'cursor'])
       expect(providerById(id)).toBeDefined();
   });

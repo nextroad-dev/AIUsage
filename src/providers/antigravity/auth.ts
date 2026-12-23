@@ -3,7 +3,8 @@ import {
   startBrowserAuthorization,
   type BrowserAuthorizeDeps,
 } from '@/authkit/browser-authorize';
-import { AuthExpiredError, HttpError } from '@/core/errors';
+import { AuthExpiredError, HttpError, RateLimitedError } from '@/core/errors';
+import { parseRetryAfter } from '@/core/backoff';
 import { requestJson } from '@/core/http';
 import type { Credential, FetchContext } from '@/core/types';
 
@@ -24,13 +25,17 @@ export function tokenCredential(value: unknown, now: number, previous?: Credenti
   const data = value as Record<string, unknown> | null;
   if (
     !data ||
+    typeof data !== 'object' ||
+    Array.isArray(data) ||
     typeof data.access_token !== 'string' ||
     !data.access_token.trim() ||
     typeof data.expires_in !== 'number' ||
     !Number.isFinite(data.expires_in) ||
-    data.expires_in <= 0
+    data.expires_in <= 0 ||
+    (data.refresh_token !== undefined &&
+      (typeof data.refresh_token !== 'string' || !data.refresh_token.trim()))
   ) {
-    throw new Error('Invalid token response');
+    throw new HttpError(502, 'Invalid token response');
   }
   const old = previous?.type === 'oauth' ? previous : undefined;
   const refreshToken =
@@ -102,7 +107,16 @@ export async function refreshAntigravity(
   try {
     const res = await requestJson('https://oauth2.googleapis.com/token', {
       method: 'POST',
-      fetch: ctx.fetch,
+      fetch: async (...args) => {
+        const response = await ctx.fetch(...args);
+        // requestJson supplies timeout/status handling; use the injected clock for HTTP dates.
+        if (response.status === 429) {
+          throw new RateLimitedError(
+            parseRetryAfter(response.headers.get('retry-after'), ctx.now().getTime()),
+          );
+        }
+        return response;
+      },
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({
         client_id: client.clientId,

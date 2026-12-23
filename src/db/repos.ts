@@ -4,6 +4,8 @@ import type { SqlDriver } from '@/db/driver';
 
 const HOUR = 3_600_000;
 const DAY = 86_400_000;
+// Stay below SQLite's legacy 999-variable limit, including on older installations.
+const READ_BATCH_SIZE = 400;
 export const RAW_RETENTION_MS = 90 * DAY;
 
 // ---------------- accounts ----------------
@@ -568,6 +570,19 @@ interface HealthRow {
   retry_after_at: number | null;
 }
 
+function rowToHealth(r: HealthRow): Health {
+  return {
+    accountId: r.account_id,
+    lastAttemptAt: r.last_attempt_at ?? undefined,
+    lastSuccessAt: r.last_success_at ?? undefined,
+    failures: r.failures,
+    statusType: r.status_type ?? undefined,
+    errorKind: r.error_kind ?? undefined,
+    errorMessage: r.error_message ?? undefined,
+    retryAfterAt: r.retry_after_at ?? undefined,
+  };
+}
+
 export class HealthRepo {
   constructor(private db: SqlDriver) {}
 
@@ -575,17 +590,21 @@ export class HealthRepo {
     const r = await this.db.first<HealthRow>('SELECT * FROM account_health WHERE account_id = ?', [
       accountId,
     ]);
-    if (!r) return null;
-    return {
-      accountId: r.account_id,
-      lastAttemptAt: r.last_attempt_at ?? undefined,
-      lastSuccessAt: r.last_success_at ?? undefined,
-      failures: r.failures,
-      statusType: r.status_type ?? undefined,
-      errorKind: r.error_kind ?? undefined,
-      errorMessage: r.error_message ?? undefined,
-      retryAfterAt: r.retry_after_at ?? undefined,
-    };
+    return r ? rowToHealth(r) : null;
+  }
+
+  async getMany(accountIds: string[]): Promise<Map<string, Health>> {
+    const ids = [...new Set(accountIds)];
+    const out = new Map<string, Health>();
+    for (let i = 0; i < ids.length; i += READ_BATCH_SIZE) {
+      const batch = ids.slice(i, i + READ_BATCH_SIZE);
+      const rows = await this.db.all<HealthRow>(
+        `SELECT * FROM account_health WHERE account_id IN (${batch.map(() => '?').join(',')})`,
+        batch,
+      );
+      for (const row of rows) out.set(row.account_id, rowToHealth(row));
+    }
+    return out;
   }
 
   async recordSuccess(accountId: string, nowMs: number): Promise<void> {
@@ -658,6 +677,26 @@ export class SettingsRepo {
     } catch {
       return fallback;
     }
+  }
+
+  async getJsonMany<T>(keys: string[], fallback: T): Promise<Map<string, T>> {
+    const uniqueKeys = [...new Set(keys)];
+    const out = new Map(uniqueKeys.map((key) => [key, fallback]));
+    for (let i = 0; i < uniqueKeys.length; i += READ_BATCH_SIZE) {
+      const batch = uniqueKeys.slice(i, i + READ_BATCH_SIZE);
+      const rows = await this.db.all<{ key: string; value: string }>(
+        `SELECT key, value FROM settings WHERE key IN (${batch.map(() => '?').join(',')})`,
+        batch,
+      );
+      for (const row of rows) {
+        try {
+          out.set(row.key, JSON.parse(row.value) as T);
+        } catch {
+          // Invalid JSON uses the same fallback as getJson.
+        }
+      }
+    }
+    return out;
   }
 
   async setJson(key: string, value: unknown): Promise<void> {

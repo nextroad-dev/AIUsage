@@ -33,6 +33,7 @@ export function Button({
     <Animated.View style={dim}>
       <PressableScale
         accessibilityRole="button"
+        accessibilityLabel={title}
         accessibilityState={{ disabled: !!off, busy: !!loading }}
         disabled={off}
         onPress={() => {
@@ -60,12 +61,15 @@ export function Field({
   hint,
   onFocus,
   onBlur,
+  style,
   ...rest
 }: TextInputProps & { label: string; hint?: string }) {
   const theme = useTheme();
   const [focused, setFocused] = useState(false);
   const ring = useAnimatedStyle(() => ({
-    borderColor: withTiming(focused ? theme.primary : 'transparent', { duration: Motion.fast }),
+    borderColor: withTiming(focused ? theme.primary : 'transparent', {
+      duration: Motion.fast,
+    }),
   }));
   return (
     <View style={styles.field}>
@@ -77,6 +81,7 @@ export function Field({
       >
         <TextInput
           accessibilityLabel={label}
+          accessibilityHint={hint}
           placeholderTextColor={theme.muted}
           autoCapitalize="none"
           autoCorrect={false}
@@ -90,7 +95,7 @@ export function Field({
             setFocused(false);
             onBlur?.(e);
           }}
-          style={[styles.input, { color: theme.text }]}
+          style={[styles.input, { color: theme.text }, style]}
         />
       </Animated.View>
       {hint ? (
@@ -126,7 +131,9 @@ export function OptionTile({
     }),
   }));
   const ink = useAnimatedStyle(() => ({
-    color: withTiming(selected ? theme.onPrimary : theme.text, { duration: Motion.base }),
+    color: withTiming(selected ? theme.onPrimary : theme.text, {
+      duration: Motion.base,
+    }),
   }));
   return (
     <PressableScale
@@ -142,7 +149,6 @@ export function OptionTile({
     >
       <Animated.View style={[StyleSheet.absoluteFill, styles.segFill, fill]} />
       <Animated.Text
-        numberOfLines={2}
         style={[styles.segLabel, { fontSize: 14, lineHeight: 20, fontWeight: '500' }, ink]}
       >
         {label}
@@ -246,6 +252,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.two,
   },
   center: { alignItems: 'center', justifyContent: 'center' },
   field: { gap: Spacing.one },
@@ -253,6 +260,7 @@ const styles = StyleSheet.create({
   input: {
     minHeight: 44,
     paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.two,
     fontSize: 16,
   },
   segmented: { flexDirection: 'row', flexWrap: 'wrap' },
@@ -260,6 +268,7 @@ const styles = StyleSheet.create({
     minHeight: 44,
     borderRadius: Radius.control,
     paddingHorizontal: Spacing.two,
+    paddingVertical: Spacing.two,
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',

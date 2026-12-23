@@ -236,7 +236,10 @@ describe('accounts', () => {
     });
     expect(await repos.settings.getJson('favorite:a', false)).toBe(true);
     expect(await repos.alerts.rules('a')).toEqual([rule]);
-    expect(await repos.health.get('a')).toMatchObject({ statusType: 'ok', lastSuccessAt: 100 });
+    expect(await repos.health.get('a')).toMatchObject({
+      statusType: 'ok',
+      lastSuccessAt: 100,
+    });
     expect(await repos.snapshots.latest('a', 'openrouter')).toBeNull();
     expect(await repos.manual.get('a')).toEqual({});
     expect(await repos.alerts.hasFired('r-a', 'c1')).toBe(false);
@@ -274,7 +277,10 @@ describe('snapshots', () => {
     const { repos } = await setup();
     const cycle = (at: string, used: number, resetsAt: string) => {
       const s = snap('a', at, used);
-      return { ...s, meters: s.meters.map((m) => (m.id === 'weekly' ? { ...m, resetsAt } : m)) };
+      return {
+        ...s,
+        meters: s.meters.map((m) => (m.id === 'weekly' ? { ...m, resetsAt } : m)),
+      };
     };
     await repos.snapshots.save(cycle('2026-10-01T00:00:00.000Z', 90, '2026-10-03T00:00:00.000Z'));
     await repos.snapshots.save(cycle('2026-10-05T00:00:00.000Z', 20, '2026-10-10T00:00:00.000Z'));
@@ -303,7 +309,9 @@ describe('snapshots', () => {
       meters: [],
       status: { type: 'error', message: 'boom' },
     });
-    expect((await repos.snapshots.latest('a', 'openrouter'))?.status).toEqual({ type: 'ok' });
+    expect((await repos.snapshots.latest('a', 'openrouter'))?.status).toEqual({
+      type: 'ok',
+    });
     // only failures stored -> returns the failure so the UI can show it
     await repos.snapshots.save({
       providerId: 'x',
@@ -342,6 +350,65 @@ describe('snapshots', () => {
       `SELECT value FROM meter_samples WHERE meter_id = 'weekly' ORDER BY fetched_at`,
     );
     expect(kept.map((r) => r.value)).toEqual([40, 99, 77]); // last sample of the first hour wins
+  });
+});
+
+describe('batched account metadata', () => {
+  it('reads all requested health rows in bounded batches with get-equivalent values', async () => {
+    const { db, repos } = await setup();
+    const ids = Array.from({ length: 1001 }, (_, i) => `account:${i}`);
+    for (const id of ids) await repos.health.recordSuccess(id, 100);
+    await repos.health.recordFailure(ids[0], 200, {
+      statusType: 'authExpired',
+      kind: 'auth',
+      message: 'expired',
+      countsAsFailure: true,
+      retryAfterMs: 300,
+    });
+    await repos.health.recordSuccess('not-requested', 999);
+    const all = jest.spyOn(db, 'all');
+    const result = await repos.health.getMany([...ids, ids[0], 'missing']);
+    expect(result.size).toBe(ids.length);
+    expect(result.get('not-requested')).toBeUndefined();
+    expect(result.get('missing')).toBeUndefined();
+    for (const id of [ids[0], ids[400], ids[1000]]) {
+      expect(result.get(id)).toEqual(await repos.health.get(id));
+    }
+    expect(all).toHaveBeenCalledTimes(3);
+    expect(all.mock.calls.every(([, params]) => params!.length <= 400)).toBe(true);
+    all.mockClear();
+    expect(await repos.health.getMany([])).toEqual(new Map());
+    expect(all).not.toHaveBeenCalled();
+  });
+
+  it('preserves JSON fallback, null and exact keys without exceeding legacy SQLite limits', async () => {
+    const { db, repos } = await setup();
+    const keys = Array.from({ length: 1001 }, (_, i) => `favorite:${i}`);
+    for (const key of keys) await repos.settings.setJson(key, true);
+    await repos.settings.set('bad', '{not-json');
+    await repos.settings.setJson('null', null);
+    await repos.settings.setJson('favorite:%_?', false);
+    await repos.settings.setJson('not-requested', true);
+    const requested = [...keys, 'bad', 'null', 'favorite:%_?', 'missing'];
+    const all = jest.spyOn(db, 'all');
+    const result = await repos.settings.getJsonMany<boolean | null>([...requested, keys[0]], false);
+    expect(result.size).toBe(requested.length);
+    expect(result.get('not-requested')).toBeUndefined();
+    for (const key of requested) {
+      expect(result.get(key)).toEqual(await repos.settings.getJson<boolean | null>(key, false));
+    }
+    expect(all).toHaveBeenCalledTimes(3);
+    expect(all.mock.calls.every(([, params]) => params!.length <= 400)).toBe(true);
+    all.mockClear();
+    expect(await repos.settings.getJsonMany([], false)).toEqual(new Map());
+    expect(all).not.toHaveBeenCalled();
+  });
+
+  it('propagates database failures instead of silently omitting metadata', async () => {
+    const { db, repos } = await setup();
+    jest.spyOn(db, 'all').mockRejectedValue(new Error('read failed'));
+    await expect(repos.health.getMany(['a'])).rejects.toThrow('read failed');
+    await expect(repos.settings.getJsonMany(['favorite:a'], false)).rejects.toThrow('read failed');
   });
 });
 

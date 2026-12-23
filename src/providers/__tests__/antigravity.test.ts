@@ -11,6 +11,7 @@ import {
   refreshAntigravity,
 } from '@/providers/antigravity/auth';
 import { AuthExpiredError, RateLimitedError } from '@/core/errors';
+import { ctxWith, fakeFetch, NOW } from '@/test-utils/fetch';
 import { supportsCredential } from '@/providers/registry';
 import { validateCredential } from '@/providers/service';
 import type { FetchContext, Credential } from '@/core/types';
@@ -180,6 +181,62 @@ describe('Antigravity desktop OAuth', () => {
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(stop).toHaveBeenCalled();
   });
+  it.each([
+    ['delta seconds', '120'],
+    ['HTTP date', new Date(NOW.getTime() + 120_000).toUTCString()],
+  ])('preserves injected-clock Retry-After for refresh (%s)', async (_, retryAfter) => {
+    const f = fakeFetch({
+      'https://oauth2.googleapis.com/token': {
+        status: 429,
+        headers: { 'retry-after': retryAfter },
+      },
+    });
+    await expect(refreshAntigravity(cred, ctxWith(f.fetch), client)).rejects.toMatchObject({
+      name: 'RateLimitedError',
+      retryAfterMs: 120_000,
+    });
+  });
+
+  it.each([
+    ['malformed JSON', { text: '{secret' }],
+    ['missing access token', { json: { expires_in: 60 } }],
+    ['null body', { text: 'null' }],
+    ['non-string access token', { json: { access_token: 42, expires_in: 60 } }],
+    ['empty access token', { json: { access_token: '  ', expires_in: 60 } }],
+    [
+      'non-string rotated token',
+      { json: { access_token: 'new', refresh_token: 42, expires_in: 60 } },
+    ],
+    ['invalid expiry', { json: { access_token: 'new', expires_in: -1 } }],
+  ])('classifies %s as a safe transient upstream error', async (_, reply) => {
+    const f = fakeFetch({ 'https://oauth2.googleapis.com/token': reply });
+    await expect(refreshAntigravity(cred, ctxWith(f.fetch), client)).rejects.toMatchObject({
+      name: 'HttpError',
+      status: 502,
+      message: 'Invalid token response',
+    });
+  });
+
+  it.each([new Error('reader failure'), new SyntaxError('reader failure')])(
+    'propagates unexpected response-reader failures and real HTTP errors (%s)',
+    async (error) => {
+      const fetch = jest.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        text: async () => {
+          throw error;
+        },
+      });
+      await expect(refreshAntigravity(cred, ctxWith(fetch), client)).rejects.toBe(error);
+      await expect(
+        refreshAntigravity(cred, context([{ status: 503 }]), client),
+      ).rejects.toMatchObject({
+        name: 'HttpError',
+        status: 503,
+      });
+    },
+  );
+
   it('preserves refresh tokens, refreshes and handles rejected grants', async () => {
     expect(tokenCredential({ access_token: 'new', expires_in: 60 }, 0, cred)).toMatchObject({
       refreshToken: 'test-refresh',

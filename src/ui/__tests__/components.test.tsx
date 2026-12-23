@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react-native';
-import { Dimensions } from 'react-native';
+import { Dimensions, StyleSheet } from 'react-native';
 
 import type { Meter, UsageSnapshot } from '@/core/types';
 import type { AccountView } from '@/data/summary';
@@ -360,5 +360,22 @@ describe('AccountCard folding', () => {
     expect(onPress).not.toHaveBeenCalled();
     expect(screen.queryByText('Weekly (low)')).toBeNull();
     expect(screen.getByText('+2 more')).toBeTruthy();
+  });
+});
+
+describe('accessible controls', () => {
+  it('keeps a busy button named and connects field help while respecting input styles', async () => {
+    await render(
+      <>
+        <Button title="Save account" loading onPress={jest.fn()} />
+        <Field label="Account name" hint="Only stored on this device" style={{ minHeight: 52 }} />
+      </>,
+    );
+    expect(
+      screen.getByRole('button', { name: 'Save account', busy: true, disabled: true }),
+    ).toBeTruthy();
+    const input = screen.getByLabelText('Account name');
+    expect(input.props.accessibilityHint).toBe('Only stored on this device');
+    expect(StyleSheet.flatten(input.props.style).minHeight).toBe(52);
   });
 });

@@ -2,6 +2,30 @@
 // are translated at render time (registry notes, meter labels, service messages).
 // A test enforces coverage.
 export const zh: Record<string, string> = {
+  'API balance · AI Gateway API key': 'API 余额 · AI Gateway API Key',
+  'Shows the API USD balance only, not Nano currency or subscription quota.':
+    '仅显示 API 美元余额，不包含 Nano 代币或订阅额度。',
+  'Shows available balance, including available credit; components are not added again.':
+    '显示可用余额（含可用授信），不重复累加各余额项。',
+  'USD and DIEM balances are separate units. Accepts inference or admin API keys.':
+    'USD 与 DIEM 余额单位不同，分别显示。支持推理或管理员 API Key。',
+  'Shows the account balance in USD, not estimated model credits.':
+    '显示账户美元余额，而非估算的模型点数。',
+  'Needs an AI Gateway API key. Shows remaining USD balance, excluding Token Pass credit.':
+    '需要 AI Gateway API Key，显示剩余美元余额，不含 Token Pass 额度。',
+  'DIEM balance': 'DIEM 余额',
+  'Refresh could not finish. Please try again.': '刷新未能完成，请重试。',
+  'Search accounts': '搜索账号',
+  'Account name or provider': '账号名称或服务商',
+  'Showing {shown} of {total} accounts': '显示 {shown} / {total} 个账号',
+  'Clear search': '清除搜索',
+  'No accounts match "{query}" in this view.': '此视图中没有与“{query}”匹配的账号。',
+  'Show all accounts': '显示全部账号',
+  'Loading accounts': '正在加载账号',
+  'Provider name or alias': '服务商名称或别名',
+  'Sign in / API key': '登录 / API Key',
+  'Subscription quotas and API billing are separate. Check the connection requirements below.':
+    '订阅额度与 API 计费相互独立，请先查看下方的接入要求。',
   'Experimental desktop OAuth sign-in. Mobile compatibility is not verified.':
     '实验性 PC OAuth 登录，手机兼容性尚未验证。',
   'Antigravity OAuth client configuration is missing from this build.':

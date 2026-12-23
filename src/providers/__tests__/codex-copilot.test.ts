@@ -1,6 +1,6 @@
 import { DeviceFlowError, type FlowDeps } from '@/authkit/device-flow';
 import { jwtClaims, jwtExpiryMs } from '@/authkit/jwt';
-import { AuthExpiredError } from '@/core/errors';
+import { AuthExpiredError, HttpError, TimeoutError } from '@/core/errors';
 import { runSpec } from '@/core/spec-engine';
 import type { Credential } from '@/core/types';
 import {
@@ -209,6 +209,64 @@ describe('Codex credentials and refresh', () => {
     expect(h.calls[0].headers['Content-Type']).toBe('application/json');
   });
 
+  it.each([
+    ['delta seconds', '120'],
+    ['HTTP date', new Date(NOW.getTime() + 120_000).toUTCString()],
+  ])('preserves Retry-After for a rate-limited refresh (%s)', async (_, retryAfter) => {
+    const f = fakeFetch({
+      [`${ISS}/oauth/token`]: { status: 429, headers: { 'retry-after': retryAfter } },
+    });
+    await expect(
+      refreshCodexCredential(
+        { type: 'oauth', accessToken: 'old', refreshToken: 'secret' },
+        {
+          fetch: f.fetch,
+          now: () => NOW.getTime(),
+        },
+      ),
+    ).rejects.toMatchObject({ name: 'RateLimitedError', retryAfterMs: 120_000 });
+  });
+
+  it.each([
+    ['malformed JSON', { text: '{secret' }],
+    ['missing access token', { json: {} }],
+    ['null body', { text: 'null' }],
+    ['non-string access token', { json: { access_token: 42 } }],
+    ['empty access token', { json: { access_token: '  ' } }],
+    ['non-string rotated token', { json: { access_token: 'new', refresh_token: 42 } }],
+    ['invalid expiry', { json: { access_token: 'new', expires_in: -1 } }],
+  ])('classifies %s as a safe transient upstream error', async (_, reply) => {
+    const f = fakeFetch({ [`${ISS}/oauth/token`]: reply });
+    await expect(
+      refreshCodexCredential(
+        { type: 'oauth', accessToken: 'old', refreshToken: 'secret' },
+        {
+          fetch: f.fetch,
+          now: () => NOW.getTime(),
+        },
+      ),
+    ).rejects.toMatchObject({ name: 'HttpError', status: 502, message: 'Invalid token response' });
+  });
+
+  it.each([new Error('reader failure'), new SyntaxError('reader failure')])(
+    'propagates unexpected response-reader failures without translating them (%s)',
+    async (error) => {
+      const fetch = jest.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        text: async () => {
+          throw error;
+        },
+      });
+      await expect(
+        refreshCodexCredential(
+          { type: 'oauth', accessToken: 'old', refreshToken: 'secret' },
+          { fetch, now: () => NOW.getTime() },
+        ),
+      ).rejects.toBe(error);
+    },
+  );
+
   it('treats a rejected refresh token as an expired login but a server error as transient', async () => {
     const bad = harness({
       [`${ISS}/oauth/token`]: [{ status: 400, json: { error: 'refresh_token_reused' } }],
@@ -221,11 +279,155 @@ describe('Codex credentials and refresh', () => {
       { type: 'oauth', accessToken: 'a', refreshToken: 'r' },
       down.deps,
     ).catch((e) => e);
-    expect(err).not.toBeInstanceOf(AuthExpiredError);
+    expect(err).toBeInstanceOf(HttpError);
+    expect(err).toMatchObject({ status: 503 });
     await expect(
       refreshCodexCredential({ type: 'oauth', accessToken: 'a' }, down.deps),
     ).rejects.toBeInstanceOf(AuthExpiredError);
   });
+});
+
+describe('Codex refresh deadline', () => {
+  const cred: Credential = { type: 'oauth', accessToken: 'old', refreshToken: 'keep' };
+  const tokens = JSON.stringify({ access_token: 'new', refresh_token: 'rotated', expires_in: 60 });
+
+  function deferred<T>() {
+    let resolve!: (value: T) => void;
+    let reject!: (error: unknown) => void;
+    const promise = new Promise<T>((ok, fail) => {
+      resolve = ok;
+      reject = fail;
+    });
+    return { promise, resolve, reject };
+  }
+
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  it.each([
+    ['fetch', 'resolve'],
+    ['fetch', 'reject'],
+    ['fetch', 'abort'],
+    ['body', 'resolve'],
+    ['body', 'reject'],
+    ['body', 'abort'],
+  ] as const)('bounds a stalled %s and ignores its late %s settlement', async (stage, late) => {
+    const request = deferred<Response>();
+    const body = deferred<string>();
+    const response = new Response(tokens);
+    const text = jest.spyOn(response, 'text');
+    if (stage === 'body') text.mockReturnValue(body.promise);
+    const failure = new Error('late request failure');
+    failure.name = late === 'abort' ? 'AbortError' : 'Error';
+    const fetch = jest.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+      if (late === 'abort') {
+        init?.signal?.addEventListener('abort', () => {
+          if (stage === 'fetch') request.reject(failure);
+          else body.reject(failure);
+        });
+      }
+      return stage === 'fetch' ? request.promise : Promise.resolve(response);
+    });
+    const save = jest.fn();
+    let settled = false;
+    const work = refreshCodexCredential(cred, { fetch, now: () => NOW.getTime() })
+      .then(save, (error: unknown) => error)
+      .finally(() => {
+        settled = true;
+      });
+    const signal = fetch.mock.calls[0][1]?.signal;
+    expect(signal).toBeDefined();
+    await jest.advanceTimersByTimeAsync(9_999);
+    expect(settled).toBe(false);
+    expect(signal?.aborted).toBe(false);
+    expect(jest.getTimerCount()).toBe(1);
+    await jest.advanceTimersByTimeAsync(1);
+    const error = await work;
+    expect(error).toBeInstanceOf(TimeoutError);
+    expect(signal?.aborted).toBe(true);
+    expect(jest.getTimerCount()).toBe(0);
+
+    if (late === 'resolve') {
+      if (stage === 'fetch') request.resolve(response);
+      else body.resolve(tokens);
+    } else if (late === 'reject') {
+      if (stage === 'fetch') request.reject(failure);
+      else body.reject(failure);
+    }
+    // Yield after late rejection too, so an unhandled rejection would fail the test.
+    await jest.advanceTimersByTimeAsync(0);
+    expect(await work).toBe(error);
+    expect(save).not.toHaveBeenCalled();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(text).toHaveBeenCalledTimes(stage === 'fetch' ? 0 : 1);
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it('uses the remaining request deadline for the body instead of restarting ten seconds', async () => {
+    const request = deferred<Response>();
+    const response = new Response(tokens);
+    const text = jest.spyOn(response, 'text').mockReturnValue(new Promise(() => {}));
+    const fetch = jest.fn().mockReturnValue(request.promise);
+    let settled = false;
+    const work = refreshCodexCredential(cred, { fetch, now: () => NOW.getTime() })
+      .catch((error: unknown) => error)
+      .finally(() => {
+        settled = true;
+      });
+    await jest.advanceTimersByTimeAsync(6_000);
+    expect(text).not.toHaveBeenCalled();
+    request.resolve(response);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(text).toHaveBeenCalledTimes(1);
+    await jest.advanceTimersByTimeAsync(3_999);
+    expect(settled).toBe(false);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(await work).toBeInstanceOf(TimeoutError);
+    expect(fetch.mock.calls[0][1].signal.aborted).toBe(true);
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it.each([
+    ['success', 200, tokens, undefined],
+    ['rejected grant 400', 400, '', 'AuthExpiredError'],
+    ['rejected grant 401', 401, '', 'AuthExpiredError'],
+    ['rejected grant 403', 403, '', 'AuthExpiredError'],
+    ['rate limit', 429, '', 'RateLimitedError'],
+    ['server error', 503, '', 'HttpError'],
+    ['malformed JSON', 200, '{private-body', 'HttpError'],
+    ['invalid tokens', 200, '{}', 'HttpError'],
+  ] as const)(
+    'clears the deadline after %s without aborting a completed request',
+    async (_, status, body, errorName) => {
+      const fetch = jest.fn().mockResolvedValue(new Response(body, { status }));
+      const work = refreshCodexCredential(cred, { fetch, now: () => NOW.getTime() });
+      if (errorName) await expect(work).rejects.toMatchObject({ name: errorName });
+      else
+        await expect(work).resolves.toMatchObject({ accessToken: 'new', refreshToken: 'rotated' });
+      expect(jest.getTimerCount()).toBe(0);
+      await jest.advanceTimersByTimeAsync(10_000);
+      expect(fetch.mock.calls[0][1].signal.aborted).toBe(false);
+    },
+  );
+
+  it.each(['fetch', 'body', 'credential'] as const)(
+    'clears the deadline and preserves an unexpected %s error',
+    async (stage) => {
+      const failure = new Error('unexpected failure');
+      const response = new Response(tokens);
+      if (stage === 'body') jest.spyOn(response, 'text').mockRejectedValue(failure);
+      const fetch = jest.fn().mockResolvedValue(response);
+      if (stage === 'fetch') fetch.mockRejectedValue(failure);
+      const now = () => {
+        if (stage === 'credential') throw failure;
+        return NOW.getTime();
+      };
+      await expect(refreshCodexCredential(cred, { fetch, now })).rejects.toBe(failure);
+      expect(jest.getTimerCount()).toBe(0);
+      await jest.advanceTimersByTimeAsync(10_000);
+      expect(fetch.mock.calls[0][1].signal.aborted).toBe(false);
+    },
+  );
 });
 
 describe('Codex usage', () => {

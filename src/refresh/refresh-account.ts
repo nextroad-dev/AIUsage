@@ -2,7 +2,7 @@ import { withAccountLock } from '@/authkit/account-lock';
 import type { CredentialManager } from '@/authkit/refresh';
 import { canRefresh } from '@/core/backoff';
 import { manualSnapshot } from '@/core/manual';
-import { AuthExpiredError } from '@/core/errors';
+import { AuthExpiredError, HttpError, RateLimitedError, TimeoutError } from '@/core/errors';
 import type { FetchContext, UsageSnapshot } from '@/core/types';
 import type { Repos } from '@/db/repos';
 import { getPausedAccounts } from '@/data/prices';
@@ -31,7 +31,8 @@ export type RefreshOutcome =
 /**
  * Refresh one account. Automatic accounts hit the provider and store a snapshot on success; on
  * failure the previous snapshot is kept and the failure is recorded in account_health. Manual
- * and Cookie accounts are read-only, so this is a no-op for them. Never throws.
+ * and Cookie accounts are read-only, so this is a no-op for them. Known provider failures become
+ * failed outcomes; unexpected errors and persistence failures reject without discarding old data.
  */
 export async function refreshAccount(
   deps: RefreshDeps,
@@ -103,40 +104,25 @@ async function refreshAccountLocked(
         }
       : {}),
   };
+  let snapshot: UsageSnapshot;
   try {
-    const snapshot = await deps.creds.withAuth(accountId, plugin, ctx, (cred) => {
+    snapshot = await deps.creds.withAuth(accountId, plugin, ctx, (cred) => {
       if (!supportsCredential(account.providerId, account.authMethod, cred))
         throw new AuthExpiredError('unsupported credential type');
       return plugin.fetchUsage(accountId, cred, ctx);
     });
-    if (snapshot.status.type === 'unsupported') {
-      await repos.health.recordFailure(accountId, nowMs, {
-        statusType: 'unsupported',
-        kind: 'unsupported',
-        message: 'The response was not recognized. The service may have changed.',
-        countsAsFailure: false,
-      });
-      return {
-        type: 'failed',
-        kind: 'unsupported',
-        message: 'The response was not recognized. The service may have changed.',
-      };
-    }
-    await repos.snapshots.save(snapshot);
-    await repos.health.recordSuccess(accountId, nowMs);
-    if (account.providerId === 'relay') {
-      const existing = await getRelayMeta(repos, accountId).catch(() => undefined);
-      const type = relayInfo.type ?? existing?.type;
-      const version = relayInfo.version ?? existing?.version;
-      await setRelayMeta(repos, accountId, {
-        ...(type ? { type } : {}),
-        ...(version ? { version } : {}),
-        ...(relayInfo.latencyMs !== undefined ? { latencyMs: relayInfo.latencyMs } : {}),
-        checkedAt: nowMs,
-      }).catch(() => undefined);
-    }
-    return { type: 'ok', snapshot };
   } catch (e) {
+    // classifyError has a network fallback: do not let it disguise unexpected storage or
+    // programming errors as provider failures. fetch itself rejects with TypeError.
+    if (
+      !(e instanceof AuthExpiredError) &&
+      !(e instanceof HttpError) &&
+      !(e instanceof RateLimitedError) &&
+      !(e instanceof TimeoutError) &&
+      !(e instanceof TypeError)
+    ) {
+      throw e;
+    }
     const c = classifyError(e);
     await repos.health.recordFailure(accountId, nowMs, {
       statusType: c.status.type,
@@ -147,26 +133,69 @@ async function refreshAccountLocked(
     });
     return { type: 'failed', kind: c.kind, message: c.message };
   }
+  if (snapshot.status.type === 'unsupported') {
+    await repos.health.recordFailure(accountId, nowMs, {
+      statusType: 'unsupported',
+      kind: 'unsupported',
+      message: 'The response was not recognized. The service may have changed.',
+      countsAsFailure: false,
+    });
+    return {
+      type: 'failed',
+      kind: 'unsupported',
+      message: 'The response was not recognized. The service may have changed.',
+    };
+  }
+  await repos.snapshots.save(snapshot);
+  await repos.health.recordSuccess(accountId, nowMs);
+  if (account.providerId === 'relay') {
+    const existing = await getRelayMeta(repos, accountId).catch(() => undefined);
+    const type = relayInfo.type ?? existing?.type;
+    const version = relayInfo.version ?? existing?.version;
+    await setRelayMeta(repos, accountId, {
+      ...(type ? { type } : {}),
+      ...(version ? { version } : {}),
+      ...(relayInfo.latencyMs !== undefined ? { latencyMs: relayInfo.latencyMs } : {}),
+      checkedAt: nowMs,
+    }).catch(() => undefined);
+  }
+  return { type: 'ok', snapshot };
 }
 
-/** All accounts in parallel; one failing account never blocks the others. Paused accounts are skipped. */
+const REFRESH_CONCURRENCY = 4;
+
+/**
+ * Refresh at most four accounts at a time, skipping paused accounts. Unexpected account errors
+ * do not abandon queued work: drain the queue, then propagate the first observed error.
+ */
 export async function refreshAll(
   deps: RefreshDeps,
   opts: { force?: boolean } = {},
 ): Promise<Record<string, RefreshOutcome>> {
   const accounts = await deps.repos.accounts.list();
   const paused = await getPausedAccounts(deps.repos);
-  const entries = await Promise.all(
-    accounts.map(
-      async (a) =>
-        [
-          a.id,
-          paused.has(a.id)
-            ? ({ type: 'skipped', reason: 'paused' } as const)
-            : await refreshAccount(deps, a.id, opts),
-        ] as const,
-    ),
-  );
+  const entries: [string, RefreshOutcome][] = new Array(accounts.length);
+  let next = 0;
+  let failure: { error: unknown } | undefined;
+  const worker = async () => {
+    while (next < accounts.length) {
+      const index = next++;
+      const account = accounts[index];
+      try {
+        entries[index] = [
+          account.id,
+          paused.has(account.id)
+            ? { type: 'skipped', reason: 'paused' }
+            : await refreshAccount(deps, account.id, opts),
+        ];
+      } catch (error) {
+        // Keep draining even when the exception is undefined or another non-Error value.
+        failure ??= { error };
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(REFRESH_CONCURRENCY, accounts.length) }, worker));
+  if (failure) throw failure.error;
   return Object.fromEntries(entries);
 }
 

@@ -280,13 +280,36 @@ describe('runRefreshCycle', () => {
     expect((await runRefreshCycle(s.deps)).pruned).toBe(true);
   });
 
-  it('never throws, even if the database fails', async () => {
+  it('propagates database failures instead of reporting an empty success, then permits retry', async () => {
     const s = await setup({});
-    s.deps.repos.accounts.list = async () => {
-      throw new Error('db down');
-    };
-    const r = await runRefreshCycle(s.deps);
-    expect(r).toEqual({ outcomes: {}, alertsSent: 0, pruned: false, timedOut: false });
+    const failure = new Error('db down');
+    const list = jest.spyOn(s.repos.accounts, 'list').mockRejectedValueOnce(failure);
+    await expect(runRefreshCycle(s.deps)).rejects.toBe(failure);
+    expect((await runRefreshCycle(s.deps)).timedOut).toBe(false);
+    list.mockRestore();
+  });
+
+  it('propagates failures after accounts refresh instead of discarding the completed work', async () => {
+    const s = await setup({ [POE]: { json: { current_point_balance: 1 } } });
+    await s.addAuto('p', 'poe');
+    const failure = new Error('prune failed');
+    jest.spyOn(s.repos.snapshots, 'prune').mockRejectedValueOnce(failure);
+    await expect(runRefreshCycle(s.deps, { force: true })).rejects.toBe(failure);
+    expect(await s.repos.snapshots.latest('p', 'poe')).not.toBeNull();
+  });
+
+  it('keeps the cycle lock until timed-out work rejects, then permits retry', async () => {
+    const s = await setup({});
+    let reject!: (error: Error) => void;
+    const gate = new Promise<never>((_, fail) => (reject = fail));
+    const list = jest.spyOn(s.repos.accounts, 'list').mockImplementationOnce(() => gate);
+    const cycle = runRefreshCycle(s.deps, { budgetMs: 10 });
+    expect((await cycle).timedOut).toBe(true);
+    expect(runRefreshCycle(s.deps)).toBe(cycle);
+    reject(new Error('late database failure'));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect((await runRefreshCycle(s.deps)).timedOut).toBe(false);
+    list.mockRestore();
   });
 });
 

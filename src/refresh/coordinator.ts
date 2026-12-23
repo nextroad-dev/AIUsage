@@ -109,7 +109,8 @@ export async function runAccountRefreshCycle(
  * notifications, then housekeeping (daily retention prune). Used by the foreground (app open,
  * pull to refresh) and the background task. Only one cycle runs at a time; callers arriving
  * while one is in flight share its result. `budgetMs` bounds how long the caller waits (iOS gives
- * background tasks well under a minute).
+ * background tasks well under a minute). Unexpected failures reject; they are never reported
+ * as a successful cycle with no outcomes.
  */
 export function runRefreshCycle(
   deps: CycleDeps,
@@ -125,11 +126,9 @@ export function runRefreshCycle(
       budget,
     );
   });
-  const p: Promise<CycleResult> = Promise.race([work, timeout])
-    .catch(() => ({ outcomes: {}, alertsSent: 0, pruned: false, timedOut: false }) as CycleResult)
-    .finally(() => {
-      clearTimeout(timer);
-    });
+  const p: Promise<CycleResult> = Promise.race([work, timeout]).finally(() => {
+    clearTimeout(timer);
+  });
   running = p;
   // The slot is released when the real work ends, not when the budget expires, so a slow cycle
   // is never overlapped by a second one.

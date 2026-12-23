@@ -60,6 +60,27 @@ describe('refresh summary', () => {
     });
   });
 
+  it('preserves completed updates and failed-account feedback in a finished cycle', () => {
+    expect(
+      summarizeCycle(
+        {
+          outcomes: {
+            a: ok,
+            removed: { type: 'failed', kind: 'server', message: 'The service returned HTTP 500.' },
+          },
+          alertsSent: 0,
+          pruned: false,
+          timedOut: false,
+        },
+        views,
+      ),
+    ).toEqual({
+      kind: 'partial',
+      updated: 1,
+      failed: [{ name: 'removed', message: 'The service returned HTTP 500.' }],
+    });
+  });
+
   it('reports a cycle that ran out of time', () => {
     expect(
       summarizeCycle({ outcomes: {}, alertsSent: 0, pruned: false, timedOut: true }, views),

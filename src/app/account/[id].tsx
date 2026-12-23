@@ -16,6 +16,7 @@ import {
   useAlertOverrides,
   useNow,
   useRefreshAccount,
+  useServices,
 } from '@/data/hooks';
 import { deriveStatus, type AccountView } from '@/data/summary';
 import { useT } from '@/i18n';
@@ -70,10 +71,12 @@ export default function AccountDetailScreen() {
   const t = useT();
   const theme = useTheme();
   const now = useNow();
+  const services = useServices();
   const view = useAccountView(accountId);
   const refresh = useRefreshAccount(accountId);
   const refreshPublic = useRefreshCodexReset();
   const [notice, setNotice] = useState<RefreshSummary>();
+  const [refreshError, setRefreshError] = useState(false);
   const closeNotice = useCallback(() => setNotice(undefined), []);
   const actions = useAccountActions();
   const { rules, set: setOverride, setThresholdRule } = useAlertOverrides(accountId);
@@ -86,7 +89,11 @@ export default function AccountDetailScreen() {
     return (
       <Screen safeTop={false}>
         <ThemedText type="small" themeColor="textSecondary">
-          {view.isLoading ? t('Loading…') : t('This account no longer exists.')}
+          {services.error || view.error
+            ? t('Local storage is unavailable. Restart the app.')
+            : services.isLoading || view.isLoading
+              ? t('Loading…')
+              : t('This account no longer exists.')}
         </ThemedText>
       </Screen>
     );
@@ -148,7 +155,9 @@ export default function AccountDetailScreen() {
 
   // a manual refresh reports its outcome; the pull-to-refresh spinner already shows progress
   const refreshNow = () => {
+    if (refresh.isPending) return;
     setNotice(undefined);
+    setRefreshError(false);
     if (v.account.providerId === 'codex') refreshPublic();
     refresh.mutate(undefined, {
       onSuccess: (outcome) => {
@@ -157,6 +166,10 @@ export default function AccountDetailScreen() {
         if (s.kind === 'ok') haptics.success();
         else haptics.warning();
         setNotice(s);
+      },
+      onError: () => {
+        haptics.warning();
+        setRefreshError(true);
       },
     });
   };
@@ -178,6 +191,17 @@ export default function AccountDetailScreen() {
       />
 
       {notice ? <RefreshNotice summary={notice} onClose={closeNotice} /> : null}
+
+      {refreshError ? (
+        <Band>
+          <View accessibilityLiveRegion="polite">
+            <Notice color={theme.warn}>
+              {t('Refresh could not finish. Please try again.')}
+            </Notice>
+          </View>
+          <Button title={t('Dismiss')} kind="secondary" onPress={() => setRefreshError(false)} />
+        </Band>
+      ) : null}
 
       <Band>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: Spacing.two }}>

@@ -317,6 +317,104 @@ export const ai302: HttpProviderSpec = {
   ],
 };
 
+// Read-only API balances; field semantics and official sources: docs/provider-integrations.md.
+export const nanoGpt: HttpProviderSpec = {
+  id: 'nanogpt',
+  auth: { type: 'header', name: 'x-api-key' },
+  requests: [
+    {
+      name: 'balance',
+      url: 'https://api.nano-gpt.com/api/check-balance',
+      method: 'POST',
+    },
+  ],
+  meters: [
+    {
+      id: 'balance',
+      label: 'Available balance',
+      kind: 'balance',
+      from: 'balance',
+      value: 'usd_balance',
+      unit: 'USD',
+    },
+  ],
+};
+
+export const novita: HttpProviderSpec = {
+  id: 'novita',
+  auth: { type: 'bearer' },
+  requests: [
+    {
+      name: 'balance',
+      url: 'https://api.novita.ai/openapi/v1/billing/balance/detail',
+    },
+  ],
+  meters: [
+    {
+      id: 'balance',
+      label: 'Available balance',
+      kind: 'balance',
+      from: 'balance',
+      // The server reports 1/10000 USD, not dollars or cents.
+      value: { div: ['availableBalance', 10000] },
+      unit: 'USD',
+    },
+  ],
+};
+
+export const venice: HttpProviderSpec = {
+  id: 'venice',
+  auth: { type: 'bearer' },
+  requests: [
+    {
+      name: 'balance',
+      url: 'https://api.venice.ai/api/v1/api_keys/rate_limits',
+    },
+  ],
+  // DIEM is a separate unit, not USD; nextEpochBegins is not a USD balance reset.
+  meters: ['USD', 'DIEM'].map((unit) => ({
+    id: `balance_${unit.toLowerCase()}`,
+    label: unit === 'USD' ? 'Available balance' : 'DIEM balance',
+    kind: 'balance',
+    from: 'balance',
+    value: `data.balances.${unit}`,
+    unit,
+  })),
+};
+
+export const aimlApi: HttpProviderSpec = {
+  id: 'aimlapi',
+  auth: { type: 'bearer' },
+  requests: [{ name: 'balance', url: 'https://api.aimlapi.com/v2/billing' }],
+  meters: [
+    {
+      id: 'balance',
+      label: 'Available balance',
+      kind: 'balance',
+      from: 'balance',
+      value: 'current_balance',
+      unit: 'USD',
+    },
+  ],
+};
+
+export const vercelAiGateway: HttpProviderSpec = {
+  id: 'vercel-ai-gateway',
+  auth: { type: 'bearer' },
+  requests: [{ name: 'balance', url: 'https://ai-gateway.vercel.sh/v1/credits' }],
+  meters: [
+    {
+      id: 'balance',
+      label: 'Available balance',
+      kind: 'balance',
+      from: 'balance',
+      // Already remaining USD, excluding Token Pass; do not subtract lifetime total_used.
+      value: 'balance',
+      unit: 'USD',
+    },
+  ],
+};
+
 export const specs = {
   openrouter,
   poe,
@@ -330,4 +428,9 @@ export const specs = {
   opencodeGo,
   siliconflow,
   ai302,
+  nanoGpt,
+  novita,
+  venice,
+  aimlApi,
+  vercelAiGateway,
 };

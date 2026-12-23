@@ -7,6 +7,8 @@ import { deriveStatus, type AccountView } from '@/data/summary';
 import { useTheme } from '@/hooks/use-theme';
 import { useT } from '@/i18n';
 import { PROVIDER_GROUPS } from '@/providers/groups';
+import { providerById, type ProviderMeta } from '@/providers/registry';
+import { matchProviders } from '@/providers/search';
 import { haptics } from '@/ui/haptics';
 import { PressableScale } from '@/ui/motion';
 
@@ -83,6 +85,23 @@ export function filterOverviewViews(
   }
 }
 
+/** Local-only search, composed after the category filter without changing card order. */
+export function searchOverviewViews(
+  views: AccountView[],
+  query: string,
+  displayName: (provider: ProviderMeta) => string = (provider) => provider.name,
+): AccountView[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return views;
+  return views.filter((view) => {
+    if (view.account.label.toLowerCase().includes(q)) return true;
+    const meta = view.meta ?? providerById(view.account.providerId);
+    return meta
+      ? matchProviders([meta], query, displayName).length > 0
+      : view.account.providerId.toLowerCase().includes(q);
+  });
+}
+
 /**
  * Compact pill tabs above the overview cards. Only categories with at least one account appear,
  * plus All and Favorites (and Needs attention only when something needs it), so the strip never
@@ -147,7 +166,9 @@ export function OverviewFilterBar({
           >
             <ThemedText
               type={selected ? 'smallBold' : 'small'}
-              style={{ color: selected ? theme.onPrimary : theme.textSecondary }}
+              style={{
+                color: selected ? theme.onPrimary : theme.textSecondary,
+              }}
             >
               {chip.label}
             </ThemedText>
@@ -162,7 +183,8 @@ const styles = StyleSheet.create({
   scroll: { flexGrow: 0 },
   row: { gap: Spacing.two, paddingVertical: Spacing.half },
   chip: {
-    minHeight: 34,
+    minHeight: 44,
+    paddingVertical: Spacing.one,
     borderRadius: Radius.pill,
     borderWidth: 1,
     paddingHorizontal: Spacing.three - Spacing.one,

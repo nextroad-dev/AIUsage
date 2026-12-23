@@ -24,7 +24,7 @@
 - **中转站一键接入**：支持 New API、Sub2API、One API、LiteLLM、Veloera、Done Hub 等中转站，只需站点地址和 Key，自动识别程序类型、站点名称与版本，并显示探测耗时；可选填 System Access Token + User ID，查看账户总余额。
 - **就地更新连接**：登录或 API Key 失效时直接更新凭据，无需删号重加，账号名称、月费与提醒设置全部保留；API Key / 中转站 / 自定义 API 重连时也可按需开启「从新历史开始」避免混入旧账号曲线。
 - **所有订阅一屏看完**：每个账号的每个额度窗口（5 小时、每周、每月、余额）用横条显示已用与剩余，附重置倒计时；最需要注意的账号排在最前面。
-- **账号收藏、筛选与用量趋势**：收藏常用账号，并在首页按全部、收藏、需要关注、订阅套餐、开放平台或中转站筛选；展开账号详情中的额度可查看当前周期内的本机历史读数趋势，采样间隔较长时曲线会断开。
+- **账号收藏、搜索、筛选与用量趋势**：收藏常用账号，按账号名、服务商名称或别名搜索，并与首页的全部、收藏、需要关注、订阅套餐、开放平台或中转站筛选叠加；展开账号详情中的额度可查看当前周期内的本机历史读数趋势，采样间隔较长时曲线会断开。
 - **用完预测**：按当前消耗速度估算什么时候会用完；如果早于重置就提前告诉你，并可在即将耗尽前收到提醒（可开关）。
 - **余额与花费提醒**：支持低余额提醒、无上限花费预算上限与进度条，并结合近 7 天日均消耗显示预计可用天数。
 - **Codex 全局辅助信息**：默认关闭。在 ChatGPT / Codex 详情页的「重置概率」点「开启」，同意独立第三方 [codex.lunarwerx.com](https://codex.lunarwerx.com/) 数据来源后，显示未来 6 / 24 小时的全局重置概率；首页与详情页同步展示，过去 24 小时内确认发生全局重置时还会显示绿色提示并发送一次本地通知。开关对所有 Codex 账号生效；取消同意或关闭后不请求该来源。不会向其发送 API Key、ChatGPT Token、账户 ID 或个人用量。它不是 OpenAI 官方个人额度 API；预测不保证个人额度恢复，也不会修改个人窗口重置时间。过期缓存会明确标注。
@@ -76,6 +76,11 @@
 | OpenCode Go                                                            | API Key                                                  | Go 订阅额度                                                                                        |
 | SiliconFlow（硅基流动）                                                | API Key                                                  | 可用余额、充值余额（中国 / 国际站点）                                                              |
 | 302.AI                                                                 | API Key                                                  | 可用余额（需在控制台为 Key 开启余额查询权限）                                                      |
+| NanoGPT                                                                | API Key                                                  | USD 余额（不含 Nano 币余额与订阅额度）                                                              |
+| Novita AI                                                              | API Key                                                  | 可用 USD 余额（含服务商计算的可用信用额度，非单独现金余额）                                          |
+| Venice AI                                                              | API Key                                                  | 当前 Key 返回的 USD 与 DIEM 余额，分开显示                                                          |
+| AI/ML API                                                              | API Key                                                  | USD 余额（v2 billing 接口）                                                                         |
+| Vercel AI Gateway                                                      | AI Gateway API Key                                       | 剩余 USD 余额（不含 Token Pass）                                                                    |
 | 自定义 API（JSON Spec）                                                | JSON Spec + API Key                                      | 按声明式 Spec 将任意 HTTPS JSON 接口映射为余额、百分比或用量                                       |
 
 - **浏览器登录**：在系统浏览器里完成授权，自动回到应用，无需复制任何验证码。
@@ -84,6 +89,7 @@
 - **自定义 API（JSON Spec）**：粘贴或编辑声明式 JSON Spec，把 HTTPS JSON 接口的返回字段映射为余额、百分比或用量；不会执行任何代码，只会请求 Spec 中列出的 URL。
 - **OpenAI / Anthropic 开放平台**需要组织的 Admin API Key（普通项目 Key 无权读取费用）；两家都不提供余额接口，因此显示花费。
 - **Antigravity（实验性）**：已加入复用 PC OAuth 的浏览器登录与额度采集实现，需配置匹配的桌面客户端参数并重新构建原生应用；Android/iOS 真实登录尚未验证。配置与验收步骤见 [接入说明](ANTIGRAVITY.md)。
+- **新增开放平台接入**：NanoGPT、Novita AI、Venice AI、AI/ML API 和 Vercel AI Gateway 使用只读余额接口；已完成合成响应测试，尚未进行真实账号互通验证。字段单位、权限、来源及未测项见 [接入契约说明](docs/provider-integrations.md)。
 - **暂不支持**：Claude / Claude Code 订阅（Anthropic 条款不允许第三方读取用量）、Cursor、OpenCode Zen、MiniMax 与智谱 GLM 的开放平台按量余额（暂无公开的余额接口）。
 
 > 部分服务的用量接口并非官方公开 API，服务商调整后可能暂时失效；遇到问题欢迎提 [Issue](https://github.com/nextroad-dev/aiusage/issues)。
@@ -123,6 +129,7 @@ npx expo start        # 启动开发服务器
 - Expo Go 可以运行本应用，但浏览器登录回调、主屏小组件和后台刷新需要原生构建。
 - `tools/probe` 可用真实账号验证服务商接口（`node tools/probe/probe.mjs list`）。
 - 公共数据契约、缓存与限流、故障隔离及移动端验证清单见 [Codex Reset 集成说明](docs/codex-reset.md)。
+- 本轮查询/刷新与界面优化的 SQL 计数、回归结果、复现命令和未完成的真机检查见 [优化验收说明](docs/optimization-verification.md)。
 - 推送 `v*` 标签（如 `v1.0.3`）会通过 GitHub Actions 自动构建 Android APK 与未签名 iOS IPA，并发布到 Releases。发布前先在 `.github/changes/<标签>.md` 写好该版本的更新日志，并同步修改 `app.json` 中的 `version`；Release 说明会自动拼接更新日志与安装指南。
 
 ## 赞助

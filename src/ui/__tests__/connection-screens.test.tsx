@@ -5,6 +5,7 @@ import AddProviderScreen from '@/app/add/[providerId]';
 import AccountDetailScreen from '@/app/account/[id]';
 import type { AccountView } from '@/data/summary';
 import { providerById } from '@/providers/registry';
+import { setLocale } from '@/i18n';
 import { fakeFetch, NOW } from '@/test-utils/fetch';
 
 let mockParams: { providerId?: string; id?: string } = {};
@@ -109,7 +110,43 @@ describe('connection screens', () => {
       expect(screen.queryByText(name)).toBeNull();
     expect(screen.getAllByText('Relays').length).toBeGreaterThan(0);
     expect(screen.getByText('JSON')).toBeTruthy();
-    expect(screen.queryByText(/Subscription quota ·/)).toBeNull();
+    expect(screen.getAllByText(/Subscription quota ·/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Organization API spend · Admin API key/)).toHaveLength(2);
+    expect(screen.getByText(/Experimental desktop OAuth sign-in/)).toBeTruthy();
+  });
+
+  it('searches provider aliases locally and recovers from no results with a labelled clear button', async () => {
+    await render(<AddAccountScreen />);
+    await fireEvent.changeText(screen.getByLabelText('Search providers'), '硅基流动');
+    expect(screen.getByText('SiliconFlow')).toBeTruthy();
+    expect(screen.queryByText('DeepSeek Open Platform')).toBeNull();
+    await fireEvent.changeText(screen.getByLabelText('Search providers'), 'nothing matches');
+    expect(screen.getByText('No provider matches "nothing matches".')).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: 'Clear search' }));
+    expect(screen.getByText('DeepSeek Open Platform')).toBeTruthy();
+    expect(screen.getByLabelText('Search providers').props.value).toBe('');
+  });
+
+  it('explains admin-key and experimental requirements in Chinese without inventing connection methods', async () => {
+    setLocale('zh');
+    try {
+      await render(<AddAccountScreen />);
+      expect(screen.getByLabelText('搜索提供商')).toBeTruthy();
+      const admin = providerById('openai-platform')!;
+      const experimental = providerById('antigravity')!;
+      const { translate } = jest.requireActual('@/i18n');
+      expect(
+        screen.getByText(`${translate('zh', admin.discoveryHint)}\n${translate('zh', admin.note)}`),
+      ).toBeTruthy();
+      expect(
+        screen.getByText(
+          `${translate('zh', experimental.discoveryHint)}\n${translate('zh', experimental.note)}`,
+        ),
+      ).toBeTruthy();
+      expect(screen.queryByText('Claude / Claude Code')).toBeNull();
+    } finally {
+      setLocale('en');
+    }
   });
 
   it.each(['claude', 'cursor', 'opencode'])(

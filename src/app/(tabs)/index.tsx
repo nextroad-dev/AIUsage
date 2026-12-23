@@ -22,7 +22,7 @@ import { useTheme } from '@/hooks/use-theme';
 import { useT } from '@/i18n';
 import { AccountCard } from '@/ui/account-card';
 import { AccountCardSkeleton } from '@/ui/account-card-skeleton';
-import { Button } from '@/ui/controls';
+import { Button, Field } from '@/ui/controls';
 import { HeaderButton } from '@/ui/header-button';
 import { RefreshButton } from '@/ui/refresh-button';
 import { summarizeCycle, type RefreshSummary } from '@/data/refresh-summary';
@@ -33,7 +33,12 @@ import { useUpdateNotice } from '@/data/update-check';
 import { ResetChanceLine } from '@/ui/reset-chance-line';
 import { useCodexResetPreference } from '@/data/codex-reset/preferences';
 import { enterFade, enterItem, exitFade, layoutShift } from '@/ui/motion';
-import { filterOverviewViews, OverviewFilterBar, type OverviewFilter } from '@/ui/overview-filter';
+import {
+  filterOverviewViews,
+  searchOverviewViews,
+  OverviewFilterBar,
+  type OverviewFilter,
+} from '@/ui/overview-filter';
 
 export default function OverviewScreen() {
   const router = useRouter();
@@ -47,7 +52,9 @@ export default function OverviewScreen() {
   const refresh = useRefreshAll();
   const update = useUpdateNotice();
   const [filter, setFilter] = useState<OverviewFilter>('all');
+  const [query, setQuery] = useState('');
   const [notice, setNotice] = useState<RefreshSummary>();
+  const [refreshError, setRefreshError] = useState(false);
   // only a pull shows the pull spinner; the refresh on open and the header button have their own
   const [pulling, setPulling] = useState(false);
   const closeNotice = useCallback(() => setNotice(undefined), []);
@@ -58,11 +65,16 @@ export default function OverviewScreen() {
     // a refresh already running (e.g. the one on open) is not doubled up
     if (refresh.isPending) return;
     setNotice(undefined);
+    setRefreshError(false);
     if (source === 'pull') setPulling(true);
     refresh.mutate(
       { force: true },
       {
         onSettled: () => setPulling(false),
+        onError: () => {
+          setRefreshError(true);
+          haptics.warning();
+        },
         onSuccess: (result) => {
           const s = summarizeCycle(result, views.data ?? []);
           if (s.kind === 'ok' && s.updated === 0) return;
@@ -84,14 +96,19 @@ export default function OverviewScreen() {
   // a stable order: problems first, then the user's order (not by usage, so cards don't jump)
   const list = orderViews(views.data ?? []);
   const showFilter = list.length > 0;
-  const filtered = showFilter ? filterOverviewViews(list, filter, now.getTime()) : list;
+  const filtered = searchOverviewViews(
+    filterOverviewViews(list, filter, now.getTime()),
+    query,
+    (provider) => t(provider.name),
+  );
   const updatedAt = lastUpdated(list);
   const totalsRecord = subscriptionTotals(list);
   const totals = Object.entries(totalsRecord);
   const converted = convertCurrencyTotals(totalsRecord, currencyDisplay);
   const renewal = nextRenewal(list, now);
-  const loading = views.isLoading && list.length === 0;
-  const empty = list.length === 0 && !views.isLoading;
+  const storageError = services.error || views.error;
+  const loading = !storageError && (views.isLoading || services.isLoading) && list.length === 0;
+  const empty = list.length === 0 && !loading && !storageError;
   // Codex reset odds are global: under the only Codex card, or once below the summary when
   // several Codex accounts would otherwise repeat them
   const codexCount = list.filter((v) => v.account.providerId === 'codex').length;
@@ -123,9 +140,28 @@ export default function OverviewScreen() {
 
       {notice ? <RefreshNotice summary={notice} onClose={closeNotice} /> : null}
 
-      {services.error || views.error ? (
+      {refreshError ? (
+        <Band>
+          <ThemedText
+            accessibilityRole="alert"
+            accessibilityLiveRegion="assertive"
+            type="small"
+            style={{ color: theme.bad }}
+          >
+            {t('Refresh could not finish. Please try again.')}
+          </ThemedText>
+          <Button title={t('Dismiss')} kind="secondary" onPress={() => setRefreshError(false)} />
+        </Band>
+      ) : null}
+
+      {storageError ? (
         <Band entering={enterFade} exiting={exitFade} layout={layoutShift}>
-          <ThemedText type="small" style={{ color: theme.bad }}>
+          <ThemedText
+            accessibilityRole="alert"
+            accessibilityLiveRegion="assertive"
+            type="small"
+            style={{ color: theme.bad }}
+          >
             {t('Local storage is unavailable. Restart the app.')}
           </ThemedText>
         </Band>
@@ -177,20 +213,75 @@ export default function OverviewScreen() {
       ) : null}
 
       {loading ? (
-        <Animated.View exiting={exitFade} style={styles.list}>
-          <AccountCardSkeleton />
-          <AccountCardSkeleton />
+        <Animated.View
+          accessible
+          accessibilityRole="progressbar"
+          accessibilityLabel={t('Loading accounts')}
+          accessibilityState={{ busy: true }}
+          exiting={exitFade}
+          style={styles.list}
+        >
+          <ThemedText type="small" themeColor="textSecondary">
+            {t('Loading accounts')}
+          </ThemedText>
+          <View
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
+            style={styles.list}
+          >
+            <AccountCardSkeleton />
+            <AccountCardSkeleton />
+          </View>
         </Animated.View>
       ) : null}
 
       {showFilter ? (
-        <OverviewFilterBar views={list} value={filter} onChange={setFilter} nowMs={now.getTime()} />
+        <View style={styles.search}>
+          <Field
+            label={t('Search accounts')}
+            placeholder={t('Account name or provider')}
+            value={query}
+            onChangeText={setQuery}
+            returnKeyType="search"
+          />
+          <OverviewFilterBar
+            views={list}
+            value={filter}
+            onChange={setFilter}
+            nowMs={now.getTime()}
+          />
+          <View style={styles.searchActions}>
+            <ThemedText type="small" themeColor="textSecondary" accessibilityLiveRegion="polite">
+              {t('Showing {shown} of {total} accounts', {
+                shown: filtered.length,
+                total: list.length,
+              })}
+            </ThemedText>
+            {query.length > 0 ? (
+              <Button title={t('Clear search')} kind="secondary" onPress={() => setQuery('')} />
+            ) : null}
+          </View>
+        </View>
       ) : null}
 
       {list.length > 0 && filtered.length === 0 ? (
-        <ThemedText type="small" themeColor="textSecondary">
-          {t('No accounts in this view.')}
-        </ThemedText>
+        <Band>
+          <ThemedText type="small" themeColor="textSecondary">
+            {query.trim()
+              ? t('No accounts match "{query}" in this view.', {
+                  query: query.trim(),
+                })
+              : t('No accounts in this view.')}
+          </ThemedText>
+          <Button
+            title={t('Show all accounts')}
+            kind="secondary"
+            onPress={() => {
+              setQuery('');
+              setFilter('all');
+            }}
+          />
+        </Band>
       ) : null}
 
       {filtered.length > 0 ? (
@@ -243,4 +334,11 @@ const styles = StyleSheet.create({
     paddingTop: Spacing.two,
   },
   list: { gap: Spacing.two + 4 },
+  search: { gap: Spacing.two },
+  searchActions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: Spacing.two,
+  },
 });

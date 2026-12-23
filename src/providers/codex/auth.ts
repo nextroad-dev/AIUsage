@@ -1,6 +1,7 @@
 import { DeviceFlowError, realDeps, type FlowDeps } from '@/authkit/device-flow';
 import { jwtClaims, jwtExpiryMs } from '@/authkit/jwt';
-import { AuthExpiredError } from '@/core/errors';
+import { AuthExpiredError, HttpError, RateLimitedError, TimeoutError } from '@/core/errors';
+import { parseRetryAfter } from '@/core/backoff';
 import type { Credential } from '@/core/types';
 
 /**
@@ -20,6 +21,7 @@ export const CODEX_ORIGINATOR = 'codex_cli_rs';
 export const CODEX_CALLBACK_PORTS = [1455, 1457];
 
 const MAX_WAIT_MS = 15 * 60_000;
+const REFRESH_TIMEOUT_MS = 10_000;
 
 export interface CodexDeviceStart {
   deviceAuthId: string;
@@ -187,18 +189,67 @@ export async function refreshCodexCredential(
   issuer = CODEX_ISSUER,
 ): Promise<Credential> {
   if (cred.type !== 'oauth' || !cred.refreshToken) throw new AuthExpiredError('no refresh token');
-  const res = await deps.fetch(`${issuer.replace(/\/$/, '')}/oauth/token`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-    body: JSON.stringify({
-      client_id: CODEX_CLIENT_ID,
-      grant_type: 'refresh_token',
-      refresh_token: cred.refreshToken,
-    }),
+  const ctrl = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      // Settle with our safe error before abort listeners can reject with an AbortError.
+      reject(new TimeoutError());
+      ctrl.abort();
+    }, REFRESH_TIMEOUT_MS);
   });
-  if (res.status === 401 || res.status === 400 || res.status === 403) {
-    throw new AuthExpiredError('refresh token rejected');
+  let text: string;
+  try {
+    // One deadline covers headers and body. Racing also releases the refresh worker when a
+    // fetch/reader ignores abort; late results cannot resume this function or rotate credentials.
+    const res = await Promise.race([
+      deps.fetch(`${issuer.replace(/\/$/, '')}/oauth/token`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({
+          client_id: CODEX_CLIENT_ID,
+          grant_type: 'refresh_token',
+          refresh_token: cred.refreshToken,
+        }),
+        signal: ctrl.signal,
+      }),
+      timeout,
+    ]);
+    if (res.status === 401 || res.status === 400 || res.status === 403) {
+      throw new AuthExpiredError('refresh token rejected');
+    }
+    if (res.status === 429) {
+      throw new RateLimitedError(parseRetryAfter(res.headers.get('retry-after'), deps.now()));
+    }
+    if (!res.ok) throw new HttpError(res.status);
+    text = await Promise.race([res.text(), timeout]);
+  } finally {
+    clearTimeout(timer);
   }
-  if (!res.ok) throw new Error(`refresh failed (HTTP ${res.status})`); // transient: keep credential
-  return credentialFromTokens((await res.json()) as TokenResponse, deps.now(), cred);
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch (error) {
+    if (error instanceof SyntaxError) throw new HttpError(502, 'Invalid token response');
+    throw error;
+  }
+  const data = value as Record<string, unknown> | null;
+  // A bad upstream response is retryable; it does not prove the stored grant was revoked.
+  if (
+    !data ||
+    typeof data !== 'object' ||
+    Array.isArray(data) ||
+    typeof data.access_token !== 'string' ||
+    !data.access_token.trim() ||
+    (data.refresh_token !== undefined &&
+      (typeof data.refresh_token !== 'string' || !data.refresh_token.trim())) ||
+    (data.id_token !== undefined && (typeof data.id_token !== 'string' || !data.id_token.trim())) ||
+    (data.expires_in !== undefined &&
+      (typeof data.expires_in !== 'number' ||
+        !Number.isFinite(data.expires_in) ||
+        data.expires_in <= 0))
+  ) {
+    throw new HttpError(502, 'Invalid token response');
+  }
+  return credentialFromTokens(data as TokenResponse, deps.now(), cred);
 }

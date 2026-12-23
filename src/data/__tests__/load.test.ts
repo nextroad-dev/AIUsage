@@ -4,6 +4,7 @@ import { setAccountPaused, setManualRenewal, setPrice } from '@/data/prices';
 import { migrate } from '@/db/migrations';
 import { createRepos } from '@/db/repos';
 import { setRelayMeta } from '@/providers/relay/meta';
+import { loadSnapshot } from '@/refresh/refresh-account';
 import { NOW } from '@/test-utils/fetch';
 import { memoryDriver } from '@/test-utils/sqlite';
 
@@ -81,7 +82,11 @@ describe('loadViews', () => {
         createdAt: 1,
       });
     }
-    await setPrice(repos, 'a', { amount: 120, currency: 'USD', cycle: 'yearly' });
+    await setPrice(repos, 'a', {
+      amount: 120,
+      currency: 'USD',
+      cycle: 'yearly',
+    });
     await setManualRenewal(repos, 'a', '2026-11-01T12:00:00.000Z');
     await setAccountPaused(repos, 'a', true);
     await repos.alerts.upsertRule({
@@ -128,6 +133,128 @@ describe('loadViews', () => {
     expect(b.manualRenewsAt).toBeUndefined();
     expect(b.paused).toBe(false);
     expect(b.spendCaps).toEqual({ spend: 9 });
+    expect(await loadView(repos, 'a', NOW)).toEqual(a);
+    expect(await loadView(repos, 'b', NOW)).toEqual(b);
+  });
+
+  it('loads only the requested account and its account-scoped data', async () => {
+    const repos = await setup();
+    for (const id of ['target', 'unrelated']) {
+      await repos.accounts.create({
+        id,
+        providerId: 'poe',
+        label: id,
+        authMethod: 'apiKey',
+        createdAt: 1,
+      });
+      await repos.snapshots.save({
+        providerId: 'poe',
+        accountId: id,
+        fetchedAt: NOW.toISOString(),
+        status: { type: 'ok' },
+        meters: [
+          {
+            id: 'credits',
+            label: 'Credits',
+            scope: { type: 'overall' },
+            kind: { type: 'balance', value: 20, unit: 'USD' },
+          },
+        ],
+      });
+      await repos.settings.setJson(`favorite:${id}`, true);
+    }
+    const expected = (await loadViews(repos, NOW))[0];
+    const list = jest.spyOn(repos.accounts, 'list').mockRejectedValue(new Error('no full scan'));
+    const get = jest.spyOn(repos.accounts, 'get');
+    const latest = jest.spyOn(repos.snapshots, 'latest');
+    const health = jest.spyOn(repos.health, 'get');
+    const cycles = jest.spyOn(repos.snapshots, 'cycleSamples');
+    const recent = jest.spyOn(repos.snapshots, 'recentMeterSamples');
+    const rules = jest.spyOn(repos.alerts, 'rules');
+    const settings = jest.spyOn(repos.settings, 'getJson');
+    expect(await loadView(repos, 'target', NOW)).toEqual(expected);
+    expect(list).not.toHaveBeenCalled();
+    expect(get.mock.calls).toEqual([['target']]);
+    expect(latest.mock.calls).toEqual([['target', 'poe']]);
+    expect(health.mock.calls).toEqual([['target']]);
+    expect(cycles.mock.calls.map(([id]) => id)).toEqual(['target']);
+    expect(recent.mock.calls.map(([id]) => id)).toEqual(['target']);
+    expect(rules.mock.calls).toEqual([['target']]);
+    expect(settings.mock.calls.filter(([key]) => key.startsWith('favorite:'))).toEqual([
+      ['favorite:target', false],
+    ]);
+  });
+
+  it('returns null for a missing account without reading settings, snapshots or health', async () => {
+    const repos = await setup();
+    const get = jest.spyOn(repos.accounts, 'get');
+    const list = jest.spyOn(repos.accounts, 'list');
+    const latest = jest.spyOn(repos.snapshots, 'latest');
+    const health = jest.spyOn(repos.health, 'get');
+    const settings = jest.spyOn(repos.settings, 'getJson');
+    const rules = jest.spyOn(repos.alerts, 'rules');
+    expect(await loadView(repos, 'missing', NOW)).toBeNull();
+    expect(get.mock.calls).toEqual([['missing']]);
+    for (const spy of [list, latest, health, settings, rules]) expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('keeps legacy fallbacks frozen and identical to loadSnapshot', async () => {
+    const repos = await setup();
+    for (const id of ['recorded', 'anchor', 'created', 'stored', 'session']) {
+      await repos.accounts.create({
+        id,
+        providerId: 'claude',
+        label: id,
+        authMethod: id === 'session' ? 'webviewSession' : 'manual',
+        createdAt: Date.parse('2026-09-01T00:00:00.000Z'),
+        ...(id === 'session'
+          ? {}
+          : {
+              manual: {
+                planName: 'Pro',
+                meters:
+                  id === 'created'
+                    ? []
+                    : [
+                        {
+                          id: 'weekly',
+                          label: 'Weekly',
+                          window: { type: 'weekly' as const },
+                          anchor: '2026-10-01T00:00:00.000Z',
+                          unit: '%',
+                          percent: true,
+                        },
+                      ],
+              },
+            }),
+      });
+      await repos.health.recordSuccess(id, NOW.getTime());
+    }
+    await repos.manual.set('recorded', 'weekly', 25, '2026-10-03T12:00:00.000Z');
+    await repos.snapshots.save({
+      providerId: 'claude',
+      accountId: 'stored',
+      fetchedAt: '2026-09-15T00:00:00.000Z',
+      status: { type: 'manual' },
+      meters: [],
+    });
+    const future = new Date('2030-01-01T00:00:00.000Z');
+    const views = await loadViews(repos, future);
+    for (const view of views) {
+      expect(view.snapshot).toEqual(await loadSnapshot(repos, view.account.id, future));
+      expect(await loadView(repos, view.account.id, future)).toEqual(view);
+      expect(view.source).toBe('legacy');
+      expect(view.health).toBeNull();
+      expect(view.forecasts).toBeUndefined();
+      expect(view.burnStats).toBeUndefined();
+    }
+    expect(views.map((v) => v.snapshot?.fetchedAt)).toEqual([
+      '2026-10-03T12:00:00.000Z',
+      '2026-10-01T00:00:00.000Z',
+      '2026-09-01T00:00:00.000Z',
+      '2026-09-15T00:00:00.000Z',
+      undefined,
+    ]);
   });
 
   it('attaches relay diagnostics to the matching account view', async () => {
@@ -221,7 +348,11 @@ describe('loadViews', () => {
     const views = await loadViews(repos, NOW);
     const a = views.find((v) => v.account.id === 'a')!;
     const m = views.find((v) => v.account.id === 'm')!;
-    expect(a.burnStats?.credits).toMatchObject({ dailyAvg: 10, daysLeft: 4, unit: 'USD' });
+    expect(a.burnStats?.credits).toMatchObject({
+      dailyAvg: 10,
+      daysLeft: 4,
+      unit: 'USD',
+    });
     expect(a.burnStats?.spend).toMatchObject({ dailyAvg: 7.5, unit: 'USD' });
     expect(a.burnStats?.spend?.daysLeft).toBeUndefined();
     expect(m.source).toBe('legacy');

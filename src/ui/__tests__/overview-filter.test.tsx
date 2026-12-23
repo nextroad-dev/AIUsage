@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react-native';
 
 import type { Meter, UsageSnapshot } from '@/core/types';
 import type { AccountView } from '@/data/summary';
-import { OverviewFilterBar, filterOverviewViews } from '@/ui/overview-filter';
+import { OverviewFilterBar, filterOverviewViews, searchOverviewViews } from '@/ui/overview-filter';
 
 const NOW = new Date('2026-10-06T12:00:00Z');
 
@@ -72,15 +72,23 @@ describe('filterOverviewViews', () => {
       makeView('a', {
         health: { accountId: 'a-1', failures: 0, statusType: 'authExpired' },
       }),
-      makeView('b', { health: { accountId: 'b-1', failures: 1, statusType: 'error' } }),
-      makeView('c', { health: { accountId: 'c-1', failures: 0, statusType: 'unsupported' } }),
+      makeView('b', {
+        health: { accountId: 'b-1', failures: 1, statusType: 'error' },
+      }),
+      makeView('c', {
+        health: { accountId: 'c-1', failures: 0, statusType: 'unsupported' },
+      }),
       makeView('d', {}, [pct('session', 60)]),
       makeView('e', {}, [amount(6, 10)]),
       makeView('f', {}, [pct('session', 59)]),
       makeView('g', {}, [balance()]),
       makeView(
         'h',
-        { forecasts: { session: { kind: 'measured', at: NOW.getTime() + 60_000 } } },
+        {
+          forecasts: {
+            session: { kind: 'measured', at: NOW.getTime() + 60_000 },
+          },
+        },
         [pct('session', 5)],
       ),
     ];
@@ -183,5 +191,34 @@ describe('OverviewFilterBar', () => {
 
     await fireEvent.press(screen.getByRole('tab', { name: 'Subscriptions' }));
     expect(onChange).toHaveBeenCalledWith('subscriptions');
+  });
+});
+
+describe('searchOverviewViews', () => {
+  it('preserves order, composes with category filtering and handles empty and unknown metadata', () => {
+    const work = makeView('codex', { favorite: true });
+    work.account.label = 'Work account';
+    const home = makeView('relay');
+    const unknown = makeView('future-provider');
+    const views = [work, home, unknown];
+    expect(searchOverviewViews(views, '   ')).toBe(views);
+    expect(searchOverviewViews(views, 'work')).toEqual([work]);
+    expect(searchOverviewViews(views, 'CHATGPT PLUS')).toEqual([work]);
+    expect(searchOverviewViews(views, 'future-provider')).toEqual([unknown]);
+    expect(searchOverviewViews(filterOverviewViews(views, 'favorites'), 'relay')).toEqual([]);
+  });
+
+  it('matches the displayed provider translation and metadata aliases without a fixed service list', () => {
+    const account = makeView('future-service', {
+      meta: {
+        id: 'future-service',
+        name: 'Future Service',
+        aliases: ['New Alias'],
+        automation: 'spec',
+        auth: ['apiKey'],
+      },
+    });
+    expect(searchOverviewViews([account], 'New Alias')).toEqual([account]);
+    expect(searchOverviewViews([account], '未来', () => '未来服务')).toEqual([account]);
   });
 });
