@@ -1,4 +1,6 @@
 import type { DeviceFlowConfig } from '@/authkit/device-flow';
+import { parseRetryAfter } from '@/core/backoff';
+import { HttpError, RateLimitedError } from '@/core/errors';
 import { requestJson } from '@/core/http';
 import { getPath } from '@/core/path';
 import { toIso } from '@/core/time';
@@ -136,19 +138,37 @@ async function fetchUsage(
   const base = { providerId: 'copilot', accountId, fetchedAt: ctx.now().toISOString() };
   if (!t) return { ...base, meters: [], status: { type: 'authExpired' } };
 
-  // 401 here means the token is dead and propagates as AuthExpiredError.
-  const internal = await requestJson(`${API}/copilot_internal/user`, {
-    headers: { ...HEADERS, Authorization: `token ${t}` },
-    fetch: ctx.fetch,
-  });
-  const { meters, plan } = metersFromInternal(internal.json);
+  const fetchGithub: typeof fetch = async (url, init) => {
+    const response = await ctx.fetch(url, init);
+    if (response.status === 403) {
+      const retryAfter = response.headers.get('retry-after');
+      if (retryAfter !== null || /rate[\s_-]*limit/i.test(await response.clone().text())) {
+        throw new RateLimitedError(parseRetryAfter(retryAfter, ctx.now().getTime()));
+      }
+    }
+    return response;
+  };
+  let primaryError: HttpError | undefined;
+  let primary: ReturnType<typeof metersFromInternal> = { meters: [] };
+  try {
+    const internal = await requestJson(`${API}/copilot_internal/user`, {
+      headers: { ...HEADERS, Authorization: `token ${t}` },
+      fetch: fetchGithub,
+    });
+    primary = metersFromInternal(internal.json);
+  } catch (error) {
+    // An unavailable internal API need not mean the documented billing API is unavailable.
+    if (!(error instanceof HttpError)) throw error;
+    primaryError = error;
+  }
+  const { meters, plan } = primary;
   if (meters.length > 0) return { ...base, plan, meters, status: { type: 'ok' } };
 
   // Fallback to the documented billing API.
   try {
     const me = await requestJson(`${API}/user`, {
       headers: { Accept: 'application/vnd.github+json', Authorization: `Bearer ${t}` },
-      fetch: ctx.fetch,
+      fetch: fetchGithub,
     });
     const login = getPath(me.json, 'login');
     if (typeof login === 'string') {
@@ -161,7 +181,7 @@ async function fetchUsage(
             'X-GitHub-Api-Version': '2022-11-28',
             Authorization: `Bearer ${t}`,
           },
-          fetch: ctx.fetch,
+          fetch: fetchGithub,
         },
       );
       const planKey = typeof plan === 'string' ? plan.toLowerCase().replace(/[^a-z]+/g, '_') : '';
@@ -178,9 +198,11 @@ async function fetchUsage(
         };
       }
     }
-  } catch {
+  } catch (error) {
+    if (error instanceof RateLimitedError) throw error;
     /* the fallback is best-effort; the primary result stands */
   }
+  if (primaryError) throw primaryError;
   return { ...base, plan, meters: [], status: { type: 'unsupported' } };
 }
 

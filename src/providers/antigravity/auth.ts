@@ -3,9 +3,10 @@ import {
   startBrowserAuthorization,
   type BrowserAuthorizeDeps,
 } from '@/authkit/browser-authorize';
-import { AuthExpiredError, HttpError, RateLimitedError } from '@/core/errors';
+import { AuthExpiredError, HttpError, RateLimitedError, TimeoutError } from '@/core/errors';
 import { parseRetryAfter } from '@/core/backoff';
 import { requestJson } from '@/core/http';
+import { getPath } from '@/core/path';
 import type { Credential, FetchContext } from '@/core/types';
 
 export interface AntigravityClient {
@@ -104,30 +105,53 @@ export async function refreshAntigravity(
   client = antigravityClient(),
 ) {
   if (cred.type !== 'oauth' || !cred.refreshToken) throw new AuthExpiredError();
-  try {
-    const res = await requestJson('https://oauth2.googleapis.com/token', {
-      method: 'POST',
-      fetch: async (...args) => {
-        const response = await ctx.fetch(...args);
-        // requestJson supplies timeout/status handling; use the injected clock for HTTP dates.
-        if (response.status === 429) {
-          throw new RateLimitedError(
-            parseRetryAfter(response.headers.get('retry-after'), ctx.now().getTime()),
-          );
+  const res = await requestJson('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    fetch: async (...args) => {
+      const response = await ctx.fetch(...args);
+      // requestJson supplies timeout/status handling; use the injected clock for HTTP dates.
+      if (response.status === 429) {
+        throw new RateLimitedError(
+          parseRetryAfter(response.headers.get('retry-after'), ctx.now().getTime()),
+        );
+      }
+      if (!response.ok) {
+        // requestJson always supplies a signal covering the whole request. A reader may
+        // ignore abort, so race it against that same deadline before parsing grant errors.
+        const signal = args[1]!.signal!;
+        if (signal.aborted) throw new TimeoutError();
+        let onAbort!: () => void;
+        const aborted = new Promise<never>((_, reject) => {
+          onAbort = () => reject(new TimeoutError());
+          signal.addEventListener('abort', onAbort, { once: true });
+        });
+        let body: string;
+        try {
+          body = await Promise.race([response.text(), aborted]);
+        } finally {
+          signal.removeEventListener('abort', onAbort);
         }
-        return response;
-      },
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        client_id: client.clientId,
-        client_secret: client.clientSecret,
-        grant_type: 'refresh_token',
-        refresh_token: cred.refreshToken,
-      }).toString(),
-    });
-    return tokenCredential(res.json, ctx.now().getTime(), cred);
-  } catch (e) {
-    if (e instanceof HttpError && e.status === 400) throw new AuthExpiredError();
-    throw e;
-  }
+        let errorBody: unknown;
+        try {
+          errorBody = JSON.parse(body);
+        } catch (error) {
+          if (!(error instanceof SyntaxError)) throw error;
+        }
+        if (getPath(errorBody, 'error') === 'invalid_grant') {
+          throw new AuthExpiredError('refresh token rejected');
+        }
+        // Intercept 401 too: requestJson's resource-API auth mapping is not valid for grants.
+        throw new HttpError(response.status);
+      }
+      return response;
+    },
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      client_id: client.clientId,
+      client_secret: client.clientSecret,
+      grant_type: 'refresh_token',
+      refresh_token: cred.refreshToken,
+    }).toString(),
+  });
+  return tokenCredential(res.json, ctx.now().getTime(), cred);
 }

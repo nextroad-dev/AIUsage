@@ -76,14 +76,14 @@ async function prepareRestore() {
   );
   await fireEvent.changeText(
     screen.getByLabelText("Backup password"),
-    "secret1",
+    "secret1234",
   );
 }
 async function prepareExport() {
-  await fireEvent.changeText(screen.getByLabelText("Password"), "secret1");
+  await fireEvent.changeText(screen.getByLabelText("Password"), "secret1234");
   await fireEvent.changeText(
     screen.getByLabelText("Confirm password"),
-    "secret1",
+    "secret1234",
   );
 }
 
@@ -103,7 +103,7 @@ describe("backup settings edge contracts", () => {
   afterEach(() => jest.restoreAllMocks());
 
   it.each([
-    ["weak-password", "Use a password with at least 6 characters."],
+    ["weak-password", "Use a password with at least 10 characters."],
     ["wrong-password", "Wrong password, or the backup was modified."],
     [
       "unsupported-version",

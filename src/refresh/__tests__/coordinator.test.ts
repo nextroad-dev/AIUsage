@@ -253,6 +253,88 @@ describe('runRefreshCycle', () => {
     expect(s.f.calls.filter((x) => x.url === POE)).toHaveLength(1); // one shared run, not two
   });
 
+  it('queues one real force cycle behind normal work and shares concurrent force callers', async () => {
+    const s = await setup({});
+    await s.addAuto('p', 'poe');
+    let release!: () => void;
+    let started!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const entered = new Promise<void>((resolve) => (started = resolve));
+    const fetch = jest.fn(async (_input: RequestInfo | URL) => {
+      started();
+      await gate;
+      return new Response(JSON.stringify({ current_point_balance: 7 }));
+    });
+    s.deps.fetch = fetch as typeof globalThis.fetch;
+    const normal = runRefreshCycle(s.deps);
+    await entered;
+    const force = runRefreshCycle(s.deps, { force: true });
+    expect(runRefreshCycle(s.deps, { force: true })).toBe(force);
+    expect(runRefreshCycle(s.deps)).toBe(normal);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    release();
+    expect((await normal).outcomes.p.type).toBe('ok');
+    expect((await force).outcomes.p.type).toBe('ok');
+    expect(fetch.mock.calls.filter(([url]) => url === POE)).toHaveLength(2);
+  });
+
+  it('queues disjoint retries and full refreshes without changing the requested selection', async () => {
+    const s = await setup({});
+    await s.addAuto('a', 'poe');
+    await s.addAuto('b', 'poe');
+    let release!: () => void;
+    let started!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const entered = new Promise<void>((resolve) => (started = resolve));
+    const fetch = jest.fn(async () => {
+      started();
+      await gate;
+      return new Response('{}', { status: 401 });
+    });
+    s.deps.fetch = fetch as typeof globalThis.fetch;
+    const first = runRefreshCycle(s.deps, { force: true, accountIds: ['a'] });
+    await entered;
+    expect(runRefreshCycle(s.deps, { accountIds: ['a'] })).toBe(first);
+    const selected = ['b'];
+    const second = runRefreshCycle(s.deps, { force: true, accountIds: selected });
+    selected.push('a');
+    expect(runRefreshCycle(s.deps, { force: true, accountIds: ['b'] })).toBe(second);
+    const full = runRefreshCycle(s.deps, { force: true });
+    expect(full).not.toBe(first);
+    expect(full).not.toBe(second);
+    release();
+    expect(Object.keys((await first).outcomes)).toEqual(['a']);
+    expect(Object.keys((await second).outcomes)).toEqual(['b']);
+    expect(Object.keys((await full).outcomes).sort()).toEqual(['a', 'b']);
+    expect(fetch).toHaveBeenCalledTimes(4);
+  });
+
+  it('counts queued wait in the budget and runs force after a timed-out predecessor fails', async () => {
+    const s = await setup({ [POE]: { json: { current_point_balance: 8 } } });
+    await s.addAuto('p', 'poe');
+    let reject!: (error: Error) => void;
+    const gate = new Promise<never>((_, fail) => (reject = fail));
+    const list = jest.spyOn(s.repos.accounts, 'list').mockImplementationOnce(() => gate);
+    const previous = runRefreshCycle(s.deps, { budgetMs: 5 });
+    const force = runRefreshCycle(s.deps, { force: true, budgetMs: 5 });
+    expect((await previous).timedOut).toBe(true);
+    expect((await force).timedOut).toBe(true);
+    expect(list).toHaveBeenCalledTimes(1);
+    expect(s.f.calls).toHaveLength(0);
+    const completed = new Promise<LateRefreshCompletion>((resolve) => {
+      subscribeLateRefreshCompletion((event) => {
+        if (event.type === 'completed') resolve(event);
+      });
+    });
+    reject(new Error('injected database failure'));
+    expect(await completed).toMatchObject({
+      type: 'completed',
+      result: { outcomes: { p: { type: 'ok' } } },
+    });
+    expect(s.f.calls.filter(({ url }) => url === POE)).toHaveLength(1);
+    expect((await runRefreshCycle(s.deps, { force: true })).timedOut).toBe(false);
+  });
+
   it('returns within the time budget even if the work is slow, without starting a second cycle', async () => {
     const s = await setup({});
     await s.addAuto('p', 'poe');

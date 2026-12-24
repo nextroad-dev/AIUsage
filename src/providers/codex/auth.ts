@@ -2,6 +2,7 @@ import { DeviceFlowError, realDeps, type FlowDeps } from '@/authkit/device-flow'
 import { jwtClaims, jwtExpiryMs } from '@/authkit/jwt';
 import { AuthExpiredError, HttpError, RateLimitedError, TimeoutError } from '@/core/errors';
 import { parseRetryAfter } from '@/core/backoff';
+import { getPath } from '@/core/path';
 import type { Credential } from '@/core/types';
 
 /**
@@ -180,8 +181,8 @@ export async function completeCodexDevice(
 
 /**
  * Refresh-token grant. The refresh token rotates, so the caller must persist the result before
- * using it (CredentialManager does). "expired / reused / invalidated" mean the user must sign in
- * again, which surfaces as AuthExpiredError.
+ * using it (CredentialManager does). Only an explicit invalid_grant response proves the stored
+ * grant is unusable; other HTTP failures remain retryable.
  */
 export async function refreshCodexCredential(
   cred: Credential,
@@ -215,13 +216,22 @@ export async function refreshCodexCredential(
       }),
       timeout,
     ]);
-    if (res.status === 401 || res.status === 400 || res.status === 403) {
-      throw new AuthExpiredError('refresh token rejected');
-    }
     if (res.status === 429) {
       throw new RateLimitedError(parseRetryAfter(res.headers.get('retry-after'), deps.now()));
     }
-    if (!res.ok) throw new HttpError(res.status);
+    if (!res.ok) {
+      const body = await Promise.race([res.text(), timeout]);
+      let errorBody: unknown;
+      try {
+        errorBody = JSON.parse(body);
+      } catch (error) {
+        if (!(error instanceof SyntaxError)) throw error;
+      }
+      if (getPath(errorBody, 'error') === 'invalid_grant') {
+        throw new AuthExpiredError('refresh token rejected');
+      }
+      throw new HttpError(res.status);
+    }
     text = await Promise.race([res.text(), timeout]);
   } finally {
     clearTimeout(timer);

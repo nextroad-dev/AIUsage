@@ -21,6 +21,8 @@
  * - any OpenAI-compatible endpoint: GET /v1/models
  */
 
+import { parseRetryAfter } from '@/core/backoff';
+import { RateLimitedError } from '@/core/errors';
 import { toIso } from '@/core/time';
 
 export type RelayType =
@@ -66,6 +68,7 @@ export interface ProbeResponse {
   status: number;
   json?: unknown;
   text?: string;
+  retryAfterMs?: number;
 }
 
 export const PROBE_TIMEOUT_MS = 4000;
@@ -174,6 +177,12 @@ export function probe(
         },
         signal: ctrl.signal,
       });
+      if (res.status === 429) {
+        return {
+          status: res.status,
+          retryAfterMs: parseRetryAfter(res.headers.get('retry-after')),
+        };
+      }
       const text = await res.text();
       let json: unknown;
       try {
@@ -572,6 +581,30 @@ async function cachedVersion(ctx: DetectContext): Promise<string | undefined> {
   return undefined;
 }
 
+const BILLING_PATHS = new Set([
+  '/api/usage/token/',
+  '/api/user/self',
+  '/v1/usage',
+  '/v1/dashboard/billing/subscription',
+  '/v1/dashboard/billing/usage',
+  '/dashboard/billing/subscription',
+  '/dashboard/billing/usage',
+  '/key/info',
+]);
+
+/** Missing billing data is inconclusive when a billing endpoint failed transiently. */
+async function throwTransientProbeFailure(ctx: DetectContext): Promise<void> {
+  // Homepage, model-list and public fingerprint failures do not establish a billing failure.
+  const responses = await Promise.all(
+    [...ctx.cache].filter(([key]) => BILLING_PATHS.has(key.split(':')[1])).map(([, value]) => value),
+  );
+  const limited = responses.find((response) => response.status === 429);
+  if (limited) throw new RateLimitedError(limited.retryAfterMs);
+  if (responses.some((response) => response.status === 0)) {
+    throw new TypeError('relay request failed');
+  }
+}
+
 // ---------------------------------------------------------------- inspect
 
 export interface InspectInput {
@@ -623,6 +656,7 @@ export async function inspectProvider(input: InspectInput): Promise<RelayInspect
     keyValidity(ctx),
     probe(ctx, '/v1/models', true),
   ]);
+  if (!billing.supported) await throwTransientProbeFailure(ctx);
 
   return {
     provider: {
@@ -671,6 +705,7 @@ export async function refreshBilling(input: InspectInput & { adapter?: string })
         latencyMs,
       };
     }
+    await throwTransientProbeFailure(ctx);
   }
   const full = await inspectProvider({ ...input, baseUrl });
   return {

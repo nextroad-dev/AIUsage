@@ -138,6 +138,92 @@ describe('backup payload structural validation', () => {
 });
 
 describe('backup restore recovery', () => {
+  it.each([false, true])(
+    'preserves healthy local credentials and health when the backup omits them (includesCredentials=%p)',
+    async (includesCredentials) => {
+      const s = await setup();
+      await s.accounts.add(account(), { type: 'apiKey', key: 'local-key' });
+      await s.repos.health.recordSuccess('a', 123);
+      const health = await s.repos.health.get('a');
+
+      expect(
+        await restoreBackupPayload(s, { ...payload(), includesCredentials }, 'merge'),
+      ).toEqual({ imported: 0, updated: 1, skipped: 0, needsSignIn: 0 });
+      expect(await s.credentials.load('a')).toEqual({ type: 'apiKey', key: 'local-key' });
+      expect(await s.repos.health.get('a')).toEqual(health);
+    },
+  );
+
+  it.each(['incompatible', 'rejected'])
+    ('marks an explicitly supplied unusable backup credential for reconnect: %s', async (kind) => {
+      const s = await setup();
+      await s.accounts.add(account(), { type: 'apiKey', key: 'local-key' });
+      await s.repos.health.recordSuccess('a', 123);
+      if (kind === 'rejected') {
+        jest.spyOn(s.accounts, 'updateCredential').mockRejectedValue(new Error('keychain failed'));
+      }
+      const credential = kind === 'incompatible'
+        ? { type: 'oauth' as const, accessToken: 'wrong-type' }
+        : { type: 'apiKey' as const, key: 'replacement' };
+
+      expect(await restoreBackupPayload(s, payload([{ ...account(), credential }]), 'merge'))
+        .toMatchObject({ updated: 1, needsSignIn: 1 });
+      expect(await s.credentials.load('a')).toEqual({ type: 'apiKey', key: 'local-key' });
+      expect(await s.repos.health.get('a')).toMatchObject({ statusType: 'authExpired', failures: 0 });
+    });
+
+  it('ignores credentials in a configuration-only backup when merging a healthy account', async () => {
+    const s = await setup();
+    await s.accounts.add(account(), { type: 'apiKey', key: 'local-key' });
+    await s.repos.health.recordSuccess('a', 123);
+    const data = {
+      ...payload([{ ...account(), credential: { type: 'apiKey' as const, key: 'ignored' } }]),
+      includesCredentials: false,
+    };
+    expect(await restoreBackupPayload(s, data, 'merge')).toMatchObject({ needsSignIn: 0 });
+    expect(await s.credentials.load('a')).toEqual({ type: 'apiKey', key: 'local-key' });
+    expect(await s.repos.health.get('a')).toMatchObject({ statusType: 'ok', lastSuccessAt: 123 });
+  });
+
+  it.each([false, true])('preserves imported sortOrder with credentials=%p', async (includesCredentials) => {
+    const s = await setup();
+    const entries = [30, -10, 5].map((sortOrder, i) => ({
+      ...account(`account-${i}`),
+      sortOrder,
+      ...(includesCredentials ? { credential: { type: 'apiKey' as const, key: 'key' } } : {}),
+    }));
+    await restoreBackupPayload(s, { ...payload(entries), includesCredentials }, 'replace');
+    expect((await s.repos.accounts.list()).map(({ id, sortOrder }) => ({ id, sortOrder }))).toEqual([
+      { id: 'account-1', sortOrder: -10 },
+      { id: 'account-2', sortOrder: 5 },
+      { id: 'account-0', sortOrder: 30 },
+    ]);
+  });
+
+  it('restores a merged account sortOrder without changing unrelated accounts', async () => {
+    const s = await setup();
+    await s.repos.accounts.create({ ...account(), sortOrder: 9 });
+    await s.repos.accounts.create({ ...account('keep'), sortOrder: 42 });
+    await restoreBackupPayload(s, payload([{ ...account(), sortOrder: 19 }]), 'merge');
+    expect(await s.repos.accounts.get('a')).toMatchObject({ sortOrder: 19 });
+    expect(await s.repos.accounts.get('keep')).toMatchObject({ sortOrder: 42 });
+  });
+
+  it('clears orphan favorite references during replace and applies only restored favorites', async () => {
+    const s = await setup();
+    await s.repos.accounts.create(account('old'));
+    for (const id of ['old', 'orphan', 'a']) await s.repos.settings.setJson(`favorite:${id}`, true);
+    await s.repos.settings.setJson('favorite', 'unrelated');
+    await s.repos.settings.setJson('meter-display', 'remaining');
+
+    await restoreBackupPayload(s, payload([account(), { ...account('b'), favorite: true }]), 'replace');
+
+    for (const id of ['old', 'orphan', 'a']) expect(await s.repos.settings.get(`favorite:${id}`)).toBeNull();
+    expect(await s.repos.settings.getJson('favorite:b', false)).toBe(true);
+    expect(await s.repos.settings.getJson('favorite', null)).toBe('unrelated');
+    expect(await s.repos.settings.getJson('meter-display', null)).toBe('remaining');
+  });
+
   it.each([
     { authMethod: 'manual' as const },
     { authMethod: 'apiKey' as const, manual: { meters: [] } },

@@ -2,10 +2,15 @@
 export type SqlValue = string | number | null;
 
 export interface SqlDriver {
+  /** True only on the callback's scoped driver. Do not retain it after the callback. */
+  readonly inTransaction?: boolean;
   exec(sql: string): Promise<void>;
-  run(sql: string, params?: SqlValue[]): Promise<{ changes: number; lastInsertRowId: number }>;
+  run(
+    sql: string,
+    params?: SqlValue[],
+  ): Promise<{ changes: number; lastInsertRowId: number }>;
   all<T>(sql: string, params?: SqlValue[]): Promise<T[]>;
   first<T>(sql: string, params?: SqlValue[]): Promise<T | null>;
-  /** Runs `fn` atomically; rolls back if it throws. Not re-entrant. */
-  transaction<T>(fn: () => Promise<T>): Promise<T>;
+  /** Use the supplied driver inside `fn`. Its transaction method rejects nesting. */
+  transaction<T>(fn: (tx: SqlDriver) => Promise<T>): Promise<T>;
 }

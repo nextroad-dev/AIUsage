@@ -247,7 +247,7 @@ describe('Antigravity desktop OAuth', () => {
       refreshToken: 'test-refresh',
     });
     await expect(
-      refreshAntigravity(cred, context([{ status: 400 }]), client),
+      refreshAntigravity(cred, context([{ status: 400, json: { error: 'invalid_grant' } }]), client),
     ).rejects.toBeInstanceOf(AuthExpiredError);
     expect(() => tokenCredential({ access_token: 'new', expires_in: 0 }, 0)).toThrow();
   });

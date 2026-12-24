@@ -4,6 +4,7 @@ import * as ExpoCrypto from 'expo-crypto';
 import {
   base64ToBytes,
   bytesToBase64,
+  DEFAULT_PBKDF2_ITERATIONS,
   decryptBackup,
   deriveKey,
   encryptBackup,
@@ -87,7 +88,7 @@ describe('backup encoding validation', () => {
     const actual = await deriveKey(password, salt, 2);
     expect(Buffer.from(actual)).toEqual(crypto.pbkdf2Sync(password, salt, 2, 32, 'sha256'));
     for (const iterations of [0, 1.5])
-      await expect(deriveKey('password', salt, iterations)).rejects.toThrow('positive integer');
+      await expect(deriveKey('password10', salt, iterations)).rejects.toThrow('positive integer');
   });
 });
 
@@ -96,7 +97,7 @@ describe('backup envelope validation', () => {
     'rejects unsupported derivation iteration counts before requesting randomness: %s',
     async (iterations) => {
       await expect(
-        encryptBackup({}, 'password', { backend: backend(), iterations }),
+        encryptBackup({}, 'password10', { backend: backend(), iterations }),
       ).rejects.toMatchObject({ code: 'invalid-format' });
     },
   );
@@ -105,7 +106,7 @@ describe('backup envelope validation', () => {
     const circular: Record<string, unknown> = {};
     circular.self = circular;
     for (const payload of [undefined, circular])
-      await expect(encryptBackup(payload, 'password')).rejects.toMatchObject({
+      await expect(encryptBackup(payload, 'password10')).rejects.toMatchObject({
         code: 'invalid-format',
       });
   });
@@ -113,18 +114,18 @@ describe('backup envelope validation', () => {
   it('rejects malformed native backend outputs at the appropriate boundary', async () => {
     const salt = backend();
     salt.randomBytes = async () => new Uint8Array(1);
-    await expect(encryptBackup({}, 'password', { backend: salt, iterations: 1 })).rejects.toThrow(
+    await expect(encryptBackup({}, 'password10', { backend: salt, iterations: 1 })).rejects.toThrow(
       'salt length',
     );
     const iv = backend();
     iv.randomBytes = async (length) => new Uint8Array(length === 12 ? 1 : length);
-    await expect(encryptBackup({}, 'password', { backend: iv, iterations: 1 })).rejects.toThrow(
+    await expect(encryptBackup({}, 'password10', { backend: iv, iterations: 1 })).rejects.toThrow(
       'IV length',
     );
     const ciphertext = backend();
     ciphertext.encrypt = async () => new Uint8Array(1);
     await expect(
-      encryptBackup({}, 'password', { backend: ciphertext, iterations: 1 }),
+      encryptBackup({}, 'password10', { backend: ciphertext, iterations: 1 }),
     ).rejects.toThrow('ciphertext length');
   });
 
@@ -142,7 +143,7 @@ describe('backup envelope validation', () => {
     { ...valid, iv: '' },
     { ...valid, ciphertext: '' },
   ])('rejects invalid parsed envelope headers: %p', async (value) => {
-    await expect(decryptBackup(JSON.stringify(value), 'password')).rejects.toMatchObject({
+    await expect(decryptBackup(JSON.stringify(value), 'password10')).rejects.toMatchObject({
       code: 'invalid-format',
     });
   });
@@ -151,7 +152,7 @@ describe('backup envelope validation', () => {
     const invalid = backend();
     invalid.decrypt = async () => utf8Encode('not json');
     await expect(
-      decryptBackup(JSON.stringify(valid), 'password', { backend: invalid }),
+      decryptBackup(JSON.stringify(valid), 'password10', { backend: invalid }),
     ).rejects.toMatchObject({ code: 'invalid-format' });
   });
 
@@ -173,8 +174,51 @@ describe('backup envelope validation', () => {
       { key },
       { output: 'bytes', additionalData: aad },
     );
-    const raw = await encryptBackup({}, 'password');
-    expect(JSON.parse(raw).iterations).toBe(60000);
-    await expect(decryptBackup(JSON.stringify(valid), 'password')).resolves.toEqual({});
+    const raw = await encryptBackup({}, 'password10');
+    expect(JSON.parse(raw).iterations).toBe(600000);
+    expect(DEFAULT_PBKDF2_ITERATIONS).toBe(600000);
+    await expect(decryptBackup(JSON.stringify(valid), 'password10')).resolves.toEqual({});
+  }, 60000);
+
+  it('enforces ten characters only when creating new backups', async () => {
+    const native = backend();
+    native.randomBytes = jest.fn(native.randomBytes);
+    for (const password of ['123456', '123456789']) {
+      await expect(encryptBackup({}, password, { backend: native, iterations: 1 }))
+        .rejects.toMatchObject({ code: 'weak-password' });
+    }
+    expect(native.randomBytes).not.toHaveBeenCalled();
+    await expect(encryptBackup({}, '1234567890', { backend: native, iterations: 1 }))
+      .resolves.toEqual(expect.any(String));
+  });
+
+  it('decrypts a six-character legacy backup using its authenticated iteration count', async () => {
+    const password = '123456';
+    const salt = Buffer.alloc(16, 1);
+    const iv = Buffer.alloc(12, 2);
+    const saltB64 = salt.toString('base64');
+    const key = crypto.pbkdf2Sync(password, salt, 60000, 32, 'sha256');
+    const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+    cipher.setAAD(Buffer.from(`aiusage-backup:v1:60000:${saltB64}`));
+    const ciphertext = Buffer.concat([cipher.update('{"legacy":true}'), cipher.final(), cipher.getAuthTag()]);
+    const legacy = JSON.stringify({ ...valid, iterations: 60000, salt: saltB64,
+      iv: iv.toString('base64'), ciphertext: ciphertext.toString('base64') });
+    const native = backend();
+    native.decrypt = async (derived, nonce, sealed, aad) => {
+      const decipher = crypto.createDecipheriv('aes-256-gcm', derived, nonce);
+      decipher.setAAD(aad);
+      decipher.setAuthTag(sealed.slice(-16));
+      return Buffer.concat([decipher.update(sealed.slice(0, -16)), decipher.final()]);
+    };
+    await expect(decryptBackup(legacy, password, { backend: native })).resolves.toEqual({ legacy: true });
+  });
+
+  it('keeps concurrent yielding derivations interoperable with Node', async () => {
+    const salt = Uint8Array.from([1, 2, 3]);
+    const passwords = ['one password', 'other password'];
+    const derived = await Promise.all(passwords.map((password) => deriveKey(password, salt, 4000)));
+    derived.forEach((key, i) => {
+      expect(Buffer.from(key)).toEqual(crypto.pbkdf2Sync(passwords[i], salt, 4000, 32, 'sha256'));
+    });
   });
 });

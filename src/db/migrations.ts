@@ -104,7 +104,9 @@ export const MIGRATIONS: Migration[] = [
     // v2 was released twice (account_health and renews_at), so databases created with only the
     // first v2 are still at user_version 2. Ensure the column idempotently.
     async run(db) {
-      const columns = await db.all<{ name: string }>('PRAGMA table_info(snapshots)');
+      const columns = await db.all<{ name: string }>(
+        'PRAGMA table_info(snapshots)',
+      );
       if (!columns.some((c) => c.name === 'renews_at')) {
         await db.exec('ALTER TABLE snapshots ADD COLUMN renews_at INTEGER;');
       }
@@ -131,14 +133,16 @@ export async function migrate(
   const installed = await currentVersion(db);
   const latest = sorted.length ? sorted[sorted.length - 1].version : 0;
   if (installed > latest) {
-    throw new Error(`database is newer (v${installed}) than this app supports (v${latest})`);
+    throw new Error(
+      `database is newer (v${installed}) than this app supports (v${latest})`,
+    );
   }
   for (const m of sorted) {
     if (m.version <= installed) continue;
-    await db.transaction(async () => {
-      if (m.sql !== undefined) await db.exec(m.sql);
-      if (m.run) await m.run(db);
-      await db.exec(`PRAGMA user_version = ${m.version}`);
+    await db.transaction(async (tx) => {
+      if (m.sql !== undefined) await tx.exec(m.sql);
+      if (m.run) await m.run(tx);
+      await tx.exec(`PRAGMA user_version = ${m.version}`);
     });
   }
   return latest;

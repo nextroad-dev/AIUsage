@@ -118,6 +118,7 @@ async function refreshAccountLocked(
         throw new AuthExpiredError('unsupported credential type');
       return plugin.fetchUsage(accountId, cred, ctx);
     });
+    if (snapshot.status.type === 'authExpired') throw new AuthExpiredError();
   } catch (e) {
     // classifyError has a network fallback: do not let it disguise unexpected storage or
     // programming errors as provider failures. fetch itself rejects with TypeError.

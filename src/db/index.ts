@@ -10,6 +10,9 @@ export function getRepos(): Promise<Repos> {
     const db = await openExpoDriver();
     await migrate(db);
     return createRepos(db);
-  })();
+  })().catch((error) => {
+    ready = undefined;
+    throw error;
+  });
   return ready;
 }

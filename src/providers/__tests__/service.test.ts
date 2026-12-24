@@ -1,6 +1,7 @@
 import { AuthExpiredError, HttpError, RateLimitedError, TimeoutError } from '@/core/errors';
 import { classifyError, pluginFor, validateCredential } from '@/providers/service';
 import { ctxWith, fakeFetch } from '@/test-utils/fetch';
+import { providerById } from '@/providers/registry';
 
 const key = { type: 'apiKey', key: 'k' } as const;
 
@@ -70,6 +71,28 @@ describe('validateCredential', () => {
       ctxWith(fakeFetch(routes({ status: 401 })).fetch),
     );
     expect(r).toMatchObject({ ok: false, kind: 'invalid-credential' });
+  });
+
+  it('rejects an authExpired snapshot instead of accepting a revoked credential', async () => {
+    const plugin = providerById('copilot')!.plugin!;
+    const fetchUsage = jest.spyOn(plugin, 'fetchUsage').mockResolvedValue({
+      accountId: 'validation',
+      providerId: 'copilot',
+      fetchedAt: '2026-10-05T00:00:00Z',
+      meters: [],
+      status: { type: 'authExpired' },
+    });
+    try {
+      expect(
+        await validateCredential(
+          'copilot',
+          { type: 'oauth', accessToken: 'revoked' },
+          ctxWith(fakeFetch({}).fetch),
+        ),
+      ).toMatchObject({ ok: false, kind: 'invalid-credential' });
+    } finally {
+      fetchUsage.mockRestore();
+    }
   });
 
   it('distinguishes an unrecognized response from a bad key', async () => {

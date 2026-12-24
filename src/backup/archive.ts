@@ -1,12 +1,21 @@
 import { z } from 'zod';
 
 import { mergeAlertSettings, type AlertSettings } from '@/alerts/evaluate';
+import { withAccountLock } from '@/authkit/account-lock';
 import type { AccountService } from '@/authkit/account-service';
 import type { CredentialStore } from '@/authkit/secure';
-import { BackupError, decryptBackup, encryptBackup, type AesGcmBackend } from '@/backup/crypto';
+import {
+  BackupError,
+  decryptBackup,
+  encryptBackup,
+  type AesGcmBackend,
+} from '@/backup/crypto';
 import type { HttpProviderSpec } from '@/core/spec-engine';
 import type { AuthMethod, Credential } from '@/core/types';
-import { CONSENT_KEY, SOURCE as CODEX_RESET_SOURCE } from '@/data/codex-reset/service';
+import {
+  CONSENT_KEY,
+  SOURCE as CODEX_RESET_SOURCE,
+} from '@/data/codex-reset/service';
 import {
   clearManualRenewals,
   clearPausedAccounts,
@@ -171,7 +180,9 @@ const apiKeyCredentialSchema = z
 const oauthCredentialSchema = z
   .object({
     type: z.literal('oauth'),
-    accessToken: z.string().refine((s) => s.trim().length > 0, 'Access token is empty.'),
+    accessToken: z
+      .string()
+      .refine((s) => s.trim().length > 0, 'Access token is empty.'),
     refreshToken: z.string().optional(),
     expiresAt: z.number().finite().optional(),
     accountId: z.string().optional(),
@@ -201,7 +212,13 @@ const accountSchema = z
     providerId: z.string().min(1),
     label: z.string(),
     region: z.string().optional(),
-    authMethod: z.enum(['apiKey', 'oauthPkce', 'deviceCode', 'manual', 'webviewSession']),
+    authMethod: z.enum([
+      'apiKey',
+      'oauthPkce',
+      'deviceCode',
+      'manual',
+      'webviewSession',
+    ]),
     sortOrder: z.number().finite(),
     createdAt: z.number().finite(),
     price: priceSchema.optional(),
@@ -248,7 +265,9 @@ const payloadSchema = z
   .object({
     schema: z.literal(BACKUP_PAYLOAD_SCHEMA),
     version: z.literal(1),
-    exportedAt: z.string().refine((s) => Number.isFinite(Date.parse(s)), 'Invalid export date.'),
+    exportedAt: z
+      .string()
+      .refine((s) => Number.isFinite(Date.parse(s)), 'Invalid export date.'),
     includesCredentials: z.boolean(),
     accounts: z.array(accountSchema),
     settings: z
@@ -265,14 +284,17 @@ const payloadSchema = z
 
 function parseIssue(error: z.ZodError): string {
   const issue = error.issues[0];
-  const path = issue.path.length ? ` (${issue.path.map(String).join('.')})` : '';
+  const path = issue.path.length
+    ? ` (${issue.path.map(String).join('.')})`
+    : '';
   return `Invalid backup payload${path}: ${issue.message}`;
 }
 
 /** Strictly validate a decrypted payload, including custom specs and relay addresses. */
 export function parseBackupPayload(raw: unknown): BackupPayloadV1 {
   const parsed = payloadSchema.safeParse(raw);
-  if (!parsed.success) throw new BackupError('invalid-format', parseIssue(parsed.error));
+  if (!parsed.success)
+    throw new BackupError('invalid-format', parseIssue(parsed.error));
   const data = parsed.data;
   const seenAccounts = new Set<string>();
   const seenRules = new Set<string>();
@@ -280,14 +302,20 @@ export function parseBackupPayload(raw: unknown): BackupPayloadV1 {
   for (let i = 0; i < data.accounts.length; i++) {
     const a = data.accounts[i];
     if (seenAccounts.has(a.id))
-      throw new BackupError('invalid-format', `Duplicate account id "${a.id}".`);
+      throw new BackupError(
+        'invalid-format',
+        `Duplicate account id "${a.id}".`,
+      );
     seenAccounts.add(a.id);
 
     let customSpec: HttpProviderSpec | undefined;
     if (a.customSpec !== undefined) {
       const result = parseCustomSpecJson(JSON.stringify(a.customSpec));
       if (!result.ok) {
-        throw new BackupError('invalid-format', `accounts.${i}.customSpec: ${result.error}`);
+        throw new BackupError(
+          'invalid-format',
+          `accounts.${i}.customSpec: ${result.error}`,
+        );
       }
       customSpec = result.spec;
     }
@@ -320,7 +348,10 @@ export function parseBackupPayload(raw: unknown): BackupPayloadV1 {
     if (a.alertRules) {
       alertRules = a.alertRules.map((r) => {
         if (seenRules.has(r.id))
-          throw new BackupError('invalid-format', `Duplicate alert rule id "${r.id}".`);
+          throw new BackupError(
+            'invalid-format',
+            `Duplicate alert rule id "${r.id}".`,
+          );
         seenRules.add(r.id);
         return {
           id: r.id,
@@ -342,7 +373,9 @@ export function parseBackupPayload(raw: unknown): BackupPayloadV1 {
       sortOrder: a.sortOrder,
       createdAt: a.createdAt,
       ...(a.price ? { price: a.price as Price } : {}),
-      ...(a.manualRenewsAt !== undefined ? { manualRenewsAt: a.manualRenewsAt } : {}),
+      ...(a.manualRenewsAt !== undefined
+        ? { manualRenewsAt: a.manualRenewsAt }
+        : {}),
       ...(a.paused !== undefined ? { paused: a.paused } : {}),
       ...(a.favorite !== undefined ? { favorite: a.favorite } : {}),
       ...(customSpec ? { customSpec } : {}),
@@ -354,9 +387,14 @@ export function parseBackupPayload(raw: unknown): BackupPayloadV1 {
 
   const settings = data.settings
     ? {
-        ...(data.settings.alerts ? { alerts: data.settings.alerts as Partial<AlertSettings> } : {}),
+        ...(data.settings.alerts
+          ? { alerts: data.settings.alerts as Partial<AlertSettings> }
+          : {}),
         ...(data.settings.currencyDisplay
-          ? { currencyDisplay: data.settings.currencyDisplay as Partial<CurrencyDisplayPrefs> }
+          ? {
+              currencyDisplay: data.settings
+                .currencyDisplay as Partial<CurrencyDisplayPrefs>,
+            }
           : {}),
         ...(data.settings.codexResetEnabled !== undefined
           ? { codexResetEnabled: data.settings.codexResetEnabled }
@@ -388,7 +426,10 @@ export async function createEncryptedBackup(
     iterations?: number;
   },
   opts: { password: string; includeCredentials: boolean },
-): Promise<{ content: string; summary: { accounts: number; withCredentials: number } }> {
+): Promise<{
+  content: string;
+  summary: { accounts: number; withCredentials: number };
+}> {
   const { repos, credentials } = deps;
   const now = deps.now ?? (() => new Date());
   const [
@@ -413,7 +454,10 @@ export async function createEncryptedBackup(
     repos.alerts.rules(),
     repos.settings.getJson<Partial<AlertSettings> | null>('alerts', null),
     getCurrencyDisplay(repos),
-    repos.settings.getJson<{ enabled?: unknown; acceptedAt?: unknown } | null>(CONSENT_KEY, null),
+    repos.settings.getJson<{ enabled?: unknown; acceptedAt?: unknown } | null>(
+      CONSENT_KEY,
+      null,
+    ),
     repos.settings.getJson<unknown>('meter-display', 'used'),
   ]);
 
@@ -447,7 +491,10 @@ export async function createEncryptedBackup(
     const manualRenewsAt = manualRenewals[account.id];
     const customSpec = customSpecs[account.id];
     const relayMeta = relayMetas[account.id];
-    const favorite = await repos.settings.getJson<boolean>(`favorite:${account.id}`, false);
+    const favorite = await repos.settings.getJson<boolean>(
+      `favorite:${account.id}`,
+      false,
+    );
     const entry: BackupAccountV1 = {
       id: account.id,
       providerId: account.providerId,
@@ -476,8 +523,11 @@ export async function createEncryptedBackup(
   }
 
   const codexResetEnabled =
-    !!consent && consent.enabled === true && typeof consent.acceptedAt === 'number';
-  const meterDisplay = meterDisplaySetting === 'remaining' ? 'remaining' : 'used';
+    !!consent &&
+    consent.enabled === true &&
+    typeof consent.acceptedAt === 'number';
+  const meterDisplay =
+    meterDisplaySetting === 'remaining' ? 'remaining' : 'used';
   const payload: BackupPayloadV1 = {
     schema: BACKUP_PAYLOAD_SCHEMA,
     version: 1,
@@ -522,7 +572,11 @@ export async function inspectEncryptedBackup(
 
 // ---------------------------------------------------------------- restore
 
-async function markNeedsSignIn(repos: Repos, accountId: string, nowMs: number): Promise<void> {
+async function markNeedsSignIn(
+  repos: Repos,
+  accountId: string,
+  nowMs: number,
+): Promise<void> {
   await repos.health.recordFailure(accountId, nowMs, {
     statusType: 'authExpired',
     kind: 'auth',
@@ -540,7 +594,10 @@ async function applyAccountMetadata(
   await setManualRenewal(repos, accountId, entry.manualRenewsAt ?? null);
   await setAccountPaused(repos, accountId, entry.paused === true);
   if (entry.favorite !== undefined) {
-    await repos.settings.setJson(`favorite:${accountId}`, entry.favorite === true);
+    await repos.settings.setJson(
+      `favorite:${accountId}`,
+      entry.favorite === true,
+    );
   }
   if (entry.customSpec) await setCustomSpec(repos, accountId, entry.customSpec);
   else await deleteCustomSpec(repos, accountId);
@@ -563,29 +620,29 @@ async function applyAccountMetadata(
 }
 
 /**
- * Restore a validated backup payload. Missing credentials still restore the full account
- * configuration and mark health `authExpired`, so the account can be reconnected in place.
+ * Restore a validated backup payload. Accounts without usable credentials still restore their
+ * configuration and are marked `authExpired`, so they can be reconnected in place.
  */
 export async function restoreBackupPayload(
-  deps: { repos: Repos; accounts: AccountService; credentials: CredentialStore },
+  deps: {
+    repos: Repos;
+    accounts: AccountService;
+    credentials: CredentialStore;
+  },
   payload: BackupPayloadV1,
   mode: 'merge' | 'replace',
 ): Promise<RestoreResult> {
   const data = parseBackupPayload(payload);
   const { repos, accounts } = deps;
 
-  if (mode === 'replace') {
-    for (const existing of await repos.accounts.list()) {
-      await accounts.remove(existing.id);
-    }
-    await clearPrices(repos);
-    await clearManualRenewals(repos);
-    await clearPausedAccounts(repos);
-    await clearCustomSpecs(repos);
-    await clearRelayMetas(repos);
-  }
+  if (mode === 'replace') return replaceBackupPayload(deps, data);
 
-  const result: RestoreResult = { imported: 0, updated: 0, skipped: 0, needsSignIn: 0 };
+  const result: RestoreResult = {
+    imported: 0,
+    updated: 0,
+    skipped: 0,
+    needsSignIn: 0,
+  };
   const nowMs = Date.now();
 
   for (const entry of data.accounts) {
@@ -597,7 +654,10 @@ export async function restoreBackupPayload(
       continue;
     }
     let credential = data.includesCredentials ? entry.credential : undefined;
-    if (credential && !supportsCredential(entry.providerId, entry.authMethod, credential)) {
+    if (
+      credential &&
+      !supportsCredential(entry.providerId, entry.authMethod, credential)
+    ) {
       credential = undefined;
     }
     const existing = await repos.accounts.get(entry.id);
@@ -613,6 +673,7 @@ export async function restoreBackupPayload(
         continue;
       }
       await repos.accounts.rename(entry.id, entry.label);
+      await repos.accounts.setSortOrder(entry.id, entry.sortOrder);
       if (credential) {
         // Existing credential store handles validation; a missing credential keeps the old one.
         try {
@@ -625,7 +686,11 @@ export async function restoreBackupPayload(
         }
       }
       await applyAccountMetadata(repos, entry.id, entry);
-      if (!credential) {
+      if (
+        !credential &&
+        ((data.includesCredentials && entry.credential !== undefined) ||
+          !(await deps.credentials.load(entry.id)))
+      ) {
         await markNeedsSignIn(repos, entry.id, nowMs);
         result.needsSignIn++;
       }
@@ -639,6 +704,7 @@ export async function restoreBackupPayload(
       label: entry.label,
       ...(entry.region !== undefined ? { region: entry.region } : {}),
       authMethod: entry.authMethod,
+      sortOrder: entry.sortOrder,
       createdAt: entry.createdAt,
     };
 
@@ -665,10 +731,22 @@ export async function restoreBackupPayload(
     result.imported++;
   }
 
-  const settings = data.settings;
+  await applySettings(repos, data.settings, nowMs);
+
+  return result;
+}
+
+async function applySettings(
+  repos: Repos,
+  settings: BackupPayloadV1['settings'],
+  nowMs: number,
+): Promise<void> {
   if (settings) {
     if (settings.alerts) {
-      await repos.settings.setJson('alerts', mergeAlertSettings(settings.alerts));
+      await repos.settings.setJson(
+        'alerts',
+        mergeAlertSettings(settings.alerts),
+      );
     }
     if (settings.currencyDisplay) {
       await setCurrencyDisplay(repos, settings.currencyDisplay);
@@ -685,6 +763,137 @@ export async function restoreBackupPayload(
       await repos.settings.setJson('meter-display', settings.meterDisplay);
     }
   }
+}
 
-  return result;
+function withAccountLocks<T>(
+  ids: string[],
+  work: () => Promise<T>,
+): Promise<T> {
+  const [id, ...rest] = ids;
+  return id === undefined
+    ? work()
+    : withAccountLock(id, () => withAccountLocks(rest, work));
+}
+
+/** Preflight every entry before touching SQL or secrets; failure aborts the entire replacement. */
+async function replaceBackupPayload(
+  deps: { repos: Repos; credentials: CredentialStore },
+  data: BackupPayloadV1,
+): Promise<RestoreResult> {
+  for (const entry of data.accounts) {
+    if (
+      !isConnectableProvider(providerById(entry.providerId)) ||
+      !supportsAuthMethod(entry.providerId, entry.authMethod) ||
+      (data.includesCredentials &&
+        entry.credential !== undefined &&
+        !supportsCredential(
+          entry.providerId,
+          entry.authMethod,
+          entry.credential,
+        ))
+    ) {
+      throw new BackupError(
+        'invalid-format',
+        `Unsupported account or credential "${entry.id}".`,
+      );
+    }
+  }
+  // Serialize replacements before taking snapshots, and exclude refresh/reconnect of affected ids.
+  return withAccountLock('backup:replace', async () => {
+    const ids = [
+      ...new Set([
+        ...(await deps.repos.accounts.list()).map((a) => a.id),
+        ...data.accounts.map((a) => a.id),
+      ]),
+    ].sort();
+    return withAccountLocks(ids, async () => {
+      const previous = new Map<string, Credential | null>();
+      const changed = new Set<string>();
+      const nowMs = Date.now();
+      const result: RestoreResult = {
+        imported: 0,
+        updated: 0,
+        skipped: 0,
+        needsSignIn: 0,
+      };
+      try {
+        return await deps.repos.transaction(async (repos) => {
+          const existingAccounts = await repos.accounts.list();
+          if (existingAccounts.some((account) => !ids.includes(account.id))) {
+            throw new Error(
+              'Accounts changed during backup restore. Retry the restore.',
+            );
+          }
+          for (const id of ids)
+            previous.set(id, await deps.credentials.load(id));
+          for (const existing of existingAccounts) {
+            await repos.accounts.remove(existing.id);
+          }
+          await clearPrices(repos);
+          await clearManualRenewals(repos);
+          await clearPausedAccounts(repos);
+          await clearCustomSpecs(repos);
+          await clearRelayMetas(repos);
+          await repos.settings.clearFavorites();
+          for (const entry of data.accounts) {
+            const credential = data.includesCredentials
+              ? entry.credential
+              : undefined;
+            changed.add(entry.id);
+            if (credential) await deps.credentials.save(entry.id, credential);
+            else await deps.credentials.remove(entry.id);
+            const {
+              id,
+              providerId,
+              label,
+              region,
+              authMethod,
+              sortOrder,
+              createdAt,
+            } = entry;
+            await repos.accounts.create({
+              id,
+              providerId,
+              label,
+              region,
+              authMethod,
+              sortOrder,
+              createdAt,
+            });
+            if (!credential) {
+              await markNeedsSignIn(repos, entry.id, nowMs);
+              result.needsSignIn++;
+            }
+            await applyAccountMetadata(repos, entry.id, entry);
+            result.imported++;
+          }
+          await applySettings(repos, data.settings, nowMs);
+          const restored = new Set(data.accounts.map((a) => a.id));
+          for (const id of ids) {
+            if (restored.has(id)) continue;
+            changed.add(id);
+            await deps.credentials.remove(id);
+          }
+          return result;
+        });
+      } catch (error) {
+        const failures: unknown[] = [error];
+        for (const id of changed) {
+          try {
+            const credential = previous.get(id);
+            if (credential) await deps.credentials.save(id, credential);
+            else await deps.credentials.remove(id);
+          } catch (rollbackError) {
+            failures.push(rollbackError);
+          }
+        }
+        if (failures.length > 1)
+          throw new AggregateError(
+            failures,
+            'Backup credential rollback failed',
+          );
+        throw error;
+      }
+    });
+  });
 }

@@ -146,6 +146,38 @@ describe('refreshAccount', () => {
     expect(s.f.calls).toHaveLength(2);
   });
 
+  it('treats authExpired snapshots as failed logins and preserves the last successful snapshot', async () => {
+    const s = await setup({ [POE]: { json: { current_point_balance: 500 } } });
+    await s.add('a', 'poe');
+    await refreshAccount(s.deps, 'a');
+    const previous = await s.repos.snapshots.latest('a', 'poe');
+    jest.spyOn(s.deps.creds, 'withAuth').mockResolvedValue({
+      accountId: 'a',
+      providerId: 'poe',
+      fetchedAt: NOW.toISOString(),
+      meters: [],
+      status: { type: 'authExpired' },
+    });
+    const save = jest.spyOn(s.repos.snapshots, 'save');
+    const success = jest.spyOn(s.repos.health, 'recordSuccess');
+    const failure = new Error('injected health write failure');
+    jest.spyOn(s.repos.health, 'recordFailure').mockRejectedValueOnce(failure);
+    await expect(refreshAccount(s.deps, 'a', { force: true })).rejects.toBe(failure);
+    expect(await s.repos.snapshots.latest('a', 'poe')).toEqual(previous);
+    expect(await refreshAccount(s.deps, 'a', { force: true })).toMatchObject({
+      type: 'failed',
+      kind: 'invalid-credential',
+    });
+    expect(await s.repos.health.get('a')).toMatchObject({
+      statusType: 'authExpired',
+      failures: 0,
+      lastSuccessAt: NOW.getTime(),
+    });
+    expect(await refreshAccount(s.deps, 'a')).toEqual({ type: 'skipped', reason: 'rate-limited' });
+    expect(save).not.toHaveBeenCalled();
+    expect(success).not.toHaveBeenCalled();
+  });
+
   it('rate-limits repeated refreshes, but not forced ones', async () => {
     const s = await setup({ [POE]: { json: { current_point_balance: 1 } } });
     await s.add('a', 'poe');
@@ -320,6 +352,9 @@ describe.each([
   }
 
   it.each([
+    ['400 invalid request', { status: 400, json: { error: 'invalid_request' } }, 'server'],
+    ['401 invalid client', { status: 401, json: { error: 'invalid_client' } }, 'server'],
+    ['403 proxy rejection', { status: 403, text: 'private-proxy-body' }, 'server'],
     ['503', { status: 503, text: 'private-server-body' }, 'server'],
     ['429', { status: 429, headers: { 'retry-after': '120' } }, 'rate-limited'],
     [
@@ -354,7 +389,10 @@ describe.each([
       expect(result.alertsSent).toBe(1);
       expect(await s.store.load('oauth')).toEqual(s.credential);
       expect(await s.repos.snapshots.latest('oauth', providerId)).toEqual(s.snapshot);
-      expect(await s.repos.health.get('oauth')).toMatchObject({ failures: 1 });
+      expect(await s.repos.health.get('oauth')).toMatchObject({
+        failures: 1,
+        statusType: kind === 'rate-limited' ? 'stale' : 'error',
+      });
       expect(s.f.calls.map((call) => call.url)).toEqual([tokenUrl]);
       expect(JSON.stringify(result)).not.toContain('private-');
       if (kind === 'rate-limited') {
@@ -412,10 +450,10 @@ describe.each([
     );
   });
 
-  it.each(providerId === 'codex' ? [400, 401, 403] : [400, 401])(
-    'keeps rejected HTTP %s grants as expired credentials',
+  it.each([400, 401, 403])(
+    'marks an explicit invalid_grant as expired credentials (HTTP %s)',
     async (status) => {
-      const s = await expiringAccount({ status });
+      const s = await expiringAccount({ status, json: { error: 'invalid_grant' } });
       expect(await refreshAccount(s.deps, 'oauth', { force: true })).toMatchObject({
         type: 'failed',
         kind: 'invalid-credential',
@@ -425,6 +463,7 @@ describe.each([
         statusType: 'authExpired',
       });
       expect(await s.store.load('oauth')).toEqual(s.credential);
+      expect(await s.repos.snapshots.latest('oauth', providerId)).toEqual(s.snapshot);
     },
   );
 

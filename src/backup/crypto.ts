@@ -52,8 +52,9 @@ export interface AesGcmBackend {
   ): Promise<Uint8Array>;
 }
 
-export const DEFAULT_PBKDF2_ITERATIONS = 60_000;
-export const MIN_PASSWORD_LENGTH = 6;
+export const DEFAULT_PBKDF2_ITERATIONS = 600_000;
+export const MIN_PASSWORD_LENGTH = 10;
+const LEGACY_MIN_PASSWORD_LENGTH = 6;
 const SALT_BYTES = 16;
 const IV_BYTES = 12;
 const TAG_BYTES = 16;
@@ -493,10 +494,10 @@ export async function decryptBackup(
   ) {
     throw new BackupError('invalid-format', 'The backup header is invalid.');
   }
-  if (password.length < MIN_PASSWORD_LENGTH) {
+  if (password.length < LEGACY_MIN_PASSWORD_LENGTH) {
     throw new BackupError(
       'weak-password',
-      `Use a password with at least ${MIN_PASSWORD_LENGTH} characters.`,
+      `Use a password with at least ${LEGACY_MIN_PASSWORD_LENGTH} characters.`,
     );
   }
   const key = await deriveKey(password, saltBytes, iterations);

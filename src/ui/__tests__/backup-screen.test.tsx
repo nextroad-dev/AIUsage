@@ -96,11 +96,11 @@ describe('BackupSettingsScreen', () => {
     await fireEvent.changeText(screen.getByLabelText('Password'), '12345');
     await fireEvent.changeText(screen.getByLabelText('Confirm password'), '12345');
     await fireEvent.press(screen.getByText('Create encrypted backup'));
-    expect(screen.getByText('Use a password with at least 6 characters.')).toBeTruthy();
+    expect(screen.getByText('Use a password with at least 10 characters.')).toBeTruthy();
     expect(mockCreateEncryptedBackup).not.toHaveBeenCalled();
 
-    await fireEvent.changeText(screen.getByLabelText('Password'), 'secret1');
-    await fireEvent.changeText(screen.getByLabelText('Confirm password'), 'secret2');
+    await fireEvent.changeText(screen.getByLabelText('Password'), 'secret1234');
+    await fireEvent.changeText(screen.getByLabelText('Confirm password'), 'secret2345');
     await fireEvent.press(screen.getByText('Create encrypted backup'));
     expect(screen.getByText('Passwords do not match.')).toBeTruthy();
     expect(mockCreateEncryptedBackup).not.toHaveBeenCalled();
@@ -114,14 +114,14 @@ describe('BackupSettingsScreen', () => {
 
     await fireEvent(screen.getByLabelText('Include API keys and tokens'), 'valueChange', true);
     expect(screen.queryByLabelText('Backup text')).toBeNull();
-    await fireEvent.changeText(screen.getByLabelText('Password'), 'secret1');
-    await fireEvent.changeText(screen.getByLabelText('Confirm password'), 'secret1');
+    await fireEvent.changeText(screen.getByLabelText('Password'), 'secret1234');
+    await fireEvent.changeText(screen.getByLabelText('Confirm password'), 'secret1234');
     await fireEvent.press(screen.getByText('Create encrypted backup'));
 
     await waitFor(() => expect(screen.getByText('Backup ready (2 accounts)')).toBeTruthy());
     expect(mockCreateEncryptedBackup).toHaveBeenCalledWith(
       { repos: mockRepos, credentials: mockCredentials },
-      { password: 'secret1', includeCredentials: true },
+      { password: 'secret1234', includeCredentials: true },
     );
     const preview = screen.getByLabelText('Encrypted backup');
     expect(preview.props.value).toBe(BACKUP_CONTENT);
@@ -142,11 +142,11 @@ describe('BackupSettingsScreen', () => {
     expect(screen.queryByLabelText('Include API keys and tokens')).toBeNull();
     expect(screen.queryByText(/Restoring never sends/)).toBeNull();
     await fireEvent.changeText(screen.getByLabelText('Backup text'), '  encrypted-json  ');
-    await fireEvent.changeText(screen.getByLabelText('Backup password'), 'secret1');
+    await fireEvent.changeText(screen.getByLabelText('Backup password'), 'secret1234');
     await fireEvent.press(screen.getByText('Verify backup'));
 
     await waitFor(() => expect(screen.getByText('2 accounts (1 with credentials)')).toBeTruthy());
-    expect(mockInspectEncryptedBackup).toHaveBeenCalledWith('encrypted-json', 'secret1');
+    expect(mockInspectEncryptedBackup).toHaveBeenCalledWith('encrypted-json', 'secret1234');
 
     await fireEvent.press(screen.getByText('Restore backup'));
     await waitFor(() => expect(screen.getByText('Restored 2 accounts')).toBeTruthy());
@@ -175,7 +175,7 @@ describe('BackupSettingsScreen', () => {
     await render(<BackupSettingsScreen />);
     await fireEvent.press(screen.getByRole('radio', { name: 'Restore' }));
     await fireEvent.changeText(screen.getByLabelText('Backup text'), 'encrypted-json');
-    await fireEvent.changeText(screen.getByLabelText('Backup password'), 'secret1');
+    await fireEvent.changeText(screen.getByLabelText('Backup password'), 'secret1234');
     await fireEvent.press(screen.getByText('Replace all'));
     await fireEvent.press(screen.getByText('Restore backup'));
 
@@ -200,7 +200,7 @@ describe('BackupSettingsScreen', () => {
     await render(<BackupSettingsScreen />);
     await fireEvent.press(screen.getByRole('radio', { name: 'Restore' }));
     await fireEvent.changeText(screen.getByLabelText('Backup text'), 'encrypted-json');
-    await fireEvent.changeText(screen.getByLabelText('Backup password'), 'secret1');
+    await fireEvent.changeText(screen.getByLabelText('Backup password'), 'secret1234');
     await fireEvent.press(screen.getByText('Restore backup'));
     await waitFor(() =>
       expect(mockReconcileSchedules).toHaveBeenCalledWith(mockServices.cycleDeps),

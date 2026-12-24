@@ -70,12 +70,12 @@ describe("Expo SQL adapter", () => {
     const db = await openExpoDriver();
     await db.exec("CREATE TABLE entries(value INTEGER)");
     const failure = new Error("transaction failed");
-    const first = db.transaction(async () => {
-      await db.run("INSERT INTO entries VALUES (1)");
+    const first = db.transaction(async (tx) => {
+      await tx.run("INSERT INTO entries VALUES (1)");
       throw failure;
     });
-    const second = db.transaction(async () => {
-      await db.run("INSERT INTO entries VALUES (2)");
+    const second = db.transaction(async (tx) => {
+      await tx.run("INSERT INTO entries VALUES (2)");
       return "committed";
     });
     await expect(first).rejects.toBe(failure);
@@ -102,14 +102,14 @@ describe("memory SQL transaction contract", () => {
     const db = memoryDriver();
     await db.exec("CREATE TABLE entries(value INTEGER)");
     await expect(
-      db.transaction(async () => {
-        await db.run("INSERT INTO entries VALUES (1)");
-        await db.transaction(async () => undefined);
+      db.transaction(async (tx) => {
+        await tx.run("INSERT INTO entries VALUES (1)");
+        await tx.transaction(async () => undefined);
       }),
     ).rejects.toThrow("nested transaction");
     expect(await db.all("SELECT * FROM entries")).toEqual([]);
-    await db.transaction(async () => {
-      await db.run("INSERT INTO entries VALUES (2)");
+    await db.transaction(async (tx) => {
+      await tx.run("INSERT INTO entries VALUES (2)");
     });
     expect(await db.first("SELECT value FROM entries")).toEqual({ value: 2 });
     const error = new Error("synchronous callback failure");

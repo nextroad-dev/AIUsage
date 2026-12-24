@@ -89,7 +89,10 @@ export function getServices(): Promise<Services> {
       codexReset,
       refreshPublicData,
     };
-  })();
+  })().catch((error) => {
+    cached = undefined;
+    throw error;
+  });
   return cached;
 }
 

@@ -64,6 +64,8 @@ export default function OverviewScreen() {
   const [refreshError, setRefreshError] = useState(false);
   // only a pull shows the pull spinner; the refresh on open and the header button have their own
   const [pulling, setPulling] = useState(false);
+  const [manualRefreshing, setManualRefreshing] = useState(false);
+  const manualRequest = useRef(0);
   const closeNotice = useCallback(() => showNotice(undefined), [showNotice]);
 
   // A timeout only stopped waiting; replace that message when the same real work finally settles.
@@ -85,24 +87,34 @@ export default function OverviewScreen() {
   // A pull or the refresh button reports what it did: how many accounts updated, or which ones
   // failed and why. The automatic refresh on open stays silent.
   const refreshNow = (source: 'button' | 'pull' | 'retry', accountIds?: string[]) => {
-    // a refresh already running (e.g. the one on open) is not doubled up
-    if (refresh.isPending) return;
+    // The coordinator merges force requests and queues them behind ordinary refreshes.
+    const request = ++manualRequest.current;
+    const update = (apply: () => void) => {
+      if (manualRequest.current === request) apply();
+    };
     showNotice(undefined);
     setRefreshError(false);
-    if (source === 'pull') setPulling(true);
+    setPulling(source === 'pull');
+    setManualRefreshing(true);
     const options = { force: true, ...(accountIds ? { accountIds } : {}) };
     refresh.mutate(options, {
-      onSettled: () => setPulling(false),
-      onError: () => {
-        setRefreshError(true);
-        haptics.warning();
-      },
-      onSuccess: (result) => {
-        const s = summarizeCycle(result, views.data ?? []);
-        if (s.kind === 'ok') haptics.success();
-        else if (s.kind !== 'idle') haptics.warning();
-        showNotice(s);
-      },
+      onSettled: () =>
+        update(() => {
+          setPulling(false);
+          setManualRefreshing(false);
+        }),
+      onError: () =>
+        update(() => {
+          setRefreshError(true);
+          haptics.warning();
+        }),
+      onSuccess: (result) =>
+        update(() => {
+          const s = summarizeCycle(result, views.data ?? []);
+          if (s.kind === 'ok') haptics.success();
+          else if (s.kind !== 'idle') haptics.warning();
+          showNotice(s);
+        }),
     });
   };
 
@@ -155,7 +167,7 @@ export default function OverviewScreen() {
               label={t('Add account')}
               onPress={() => router.push('/add')}
             />
-            <RefreshButton refreshing={refresh.isPending} onPress={() => refreshNow('button')} />
+            <RefreshButton refreshing={manualRefreshing} onPress={() => refreshNow('button')} />
           </View>
         }
       />
@@ -181,7 +193,7 @@ export default function OverviewScreen() {
           summary={notice}
           onClose={closeNotice}
           onRetryFailed={(accountIds) => refreshNow('retry', accountIds)}
-          retrying={refresh.isPending}
+          retrying={manualRefreshing}
         />
       ) : null}
 

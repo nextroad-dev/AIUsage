@@ -133,6 +133,24 @@ export async function syncScheduledAlerts(
   return { sent };
 }
 
+// Check/send/mark is one critical section for every immediate dispatcher sharing persisted
+// alert state. Concurrent foreground/background Codex reset checks must not both pass hasFired.
+const immediateQueues = new WeakMap<AlertRepo, Promise<unknown>>();
+
+function queueImmediateAlerts<T>(alerts: AlertRepo, work: () => Promise<T>): Promise<T> {
+  const previous = immediateQueues.get(alerts) ?? Promise.resolve();
+  const next = previous.then(work);
+  const tail = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  immediateQueues.set(alerts, tail);
+  void tail.then(() => {
+    if (immediateQueues.get(alerts) === tail) immediateQueues.delete(alerts);
+  });
+  return next;
+}
+
 /**
  * Sends events that have not fired yet in their reset cycle. An event is recorded as fired only
  * after the OS accepted it, so a denied permission or a transient failure does not silently
@@ -150,39 +168,41 @@ export async function dispatchAlerts(
     rearm?: { ruleId: string; cycleKey: string }[];
   },
 ): Promise<{ sent: number; skipped: number }> {
-  let skipped = 0;
-  for (const r of deps.rearm ?? []) {
-    await deps.alerts.clearFired(r.ruleId, r.cycleKey);
-  }
-  let sent = 0;
-  let permission: PermissionState | undefined;
-  if (deps.manageSchedules !== false) {
-    const scheduled = await queueScheduledAlerts(events, deps);
-    sent = scheduled.sent;
-    permission = scheduled.permission;
-  } else if (events.some((e) => e.at === undefined)) {
-    permission = await deps.notifier.permission();
-  }
+  return queueImmediateAlerts(deps.alerts, async () => {
+    let skipped = 0;
+    for (const r of deps.rearm ?? []) {
+      await deps.alerts.clearFired(r.ruleId, r.cycleKey);
+    }
+    let sent = 0;
+    let permission: PermissionState | undefined;
+    if (deps.manageSchedules !== false) {
+      const scheduled = await queueScheduledAlerts(events, deps);
+      sent = scheduled.sent;
+      permission = scheduled.permission;
+    } else if (events.some((e) => e.at === undefined)) {
+      permission = await deps.notifier.permission();
+    }
 
-  for (const e of events) {
-    if (e.at !== undefined) continue;
-    if (await deps.alerts.hasFired(e.ruleId, e.cycleKey)) {
-      skipped++;
-      continue;
+    for (const e of events) {
+      if (e.at !== undefined) continue;
+      if (await deps.alerts.hasFired(e.ruleId, e.cycleKey)) {
+        skipped++;
+        continue;
+      }
+      if (permission !== 'granted') continue;
+      try {
+        await deps.notifier.send(e);
+      } catch {
+        continue; // try again on the next cycle
+      }
+      await deps.alerts.markFired(e.ruleId, e.cycleKey, deps.now());
+      for (const lower of e.alsoMarkFired ?? []) {
+        await deps.alerts.markFired(lower.ruleId, lower.cycleKey, deps.now());
+      }
+      sent++;
     }
-    if (permission !== 'granted') continue;
-    try {
-      await deps.notifier.send(e);
-    } catch {
-      continue; // try again on the next cycle
-    }
-    await deps.alerts.markFired(e.ruleId, e.cycleKey, deps.now());
-    for (const lower of e.alsoMarkFired ?? []) {
-      await deps.alerts.markFired(lower.ruleId, lower.cycleKey, deps.now());
-    }
-    sent++;
-  }
-  return { sent, skipped };
+    return { sent, skipped };
+  });
 }
 
 /**
@@ -193,16 +213,18 @@ export async function dispatchOneOffAlert(
   event: AlertEvent,
   deps: { alerts: AlertRepo; notifier: Notifier; now: () => number },
 ): Promise<{ sent: number; skipped: number }> {
-  if (await deps.alerts.hasFired(event.ruleId, event.cycleKey)) return { sent: 0, skipped: 1 };
-  if ((await deps.notifier.permission()) !== 'granted') return { sent: 0, skipped: 0 };
-  try {
-    await deps.notifier.send(event);
-  } catch {
-    return { sent: 0, skipped: 0 }; // retried on the next cycle
-  }
-  await deps.alerts.markFired(event.ruleId, event.cycleKey, deps.now());
-  for (const lower of event.alsoMarkFired ?? []) {
-    await deps.alerts.markFired(lower.ruleId, lower.cycleKey, deps.now());
-  }
-  return { sent: 1, skipped: 0 };
+  return queueImmediateAlerts(deps.alerts, async () => {
+    if (await deps.alerts.hasFired(event.ruleId, event.cycleKey)) return { sent: 0, skipped: 1 };
+    if ((await deps.notifier.permission()) !== 'granted') return { sent: 0, skipped: 0 };
+    try {
+      await deps.notifier.send(event);
+    } catch {
+      return { sent: 0, skipped: 0 }; // retried on the next cycle
+    }
+    await deps.alerts.markFired(event.ruleId, event.cycleKey, deps.now());
+    for (const lower of event.alsoMarkFired ?? []) {
+      await deps.alerts.markFired(lower.ruleId, lower.cycleKey, deps.now());
+    }
+    return { sent: 1, skipped: 0 };
+  });
 }

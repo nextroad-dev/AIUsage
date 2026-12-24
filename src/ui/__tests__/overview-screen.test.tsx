@@ -20,17 +20,21 @@ let mockCurrencyDisplay: CurrencyDisplayPrefs | undefined;
 let mockNotice: { version: string; url: string } | undefined;
 const mockDismissUpdate = jest.fn();
 let mockPull: () => void;
+let mockPulling = false;
 
 jest.mock("expo-router", () => ({ useRouter: () => ({ push: mockPush }) }));
 jest.mock("@/components/screen", () => ({
   Screen: ({
     children,
     onRefresh,
+    refreshing,
   }: {
     children: React.ReactNode;
     onRefresh: () => void;
+    refreshing: boolean;
   }) => {
     mockPull = onRefresh;
+    mockPulling = refreshing;
     return children;
   },
 }));
@@ -168,12 +172,41 @@ it("opens account cards and the add action, and reports a successful pull-to-ref
   expect(screen.getByText("Up to date: 1/1 · Need refresh: 0")).toBeTruthy();
 });
 
-it("ignores pull requests while refresh is pending", async () => {
+it("forwards pulls during ordinary work and keeps the latest force request's UI state", async () => {
   mockPending = true;
   await render(<OverviewScreen />);
   mockMutate.mockClear();
   await act(() => mockPull());
-  expect(mockMutate).not.toHaveBeenCalled();
+  const previous = mockMutate.mock.calls[0][1];
+  await act(() => mockPull());
+  expect(mockMutate).toHaveBeenCalledTimes(2);
+  expect(mockMutate).toHaveBeenLastCalledWith({ force: true }, expect.any(Object));
+  expect(mockPulling).toBe(true);
+  await act(() => {
+    previous.onSuccess(cycle({ outcomes: { old: { type: "ok", snapshot: {} as never } } }));
+    previous.onError(new Error("injected stale mutation failure"));
+    previous.onSettled();
+  });
+  expect(mockPulling).toBe(true);
+  expect(screen.queryByText(/Updated 1 account/)).toBeNull();
+  expect(screen.queryByText("Refresh could not finish. Please try again.")).toBeNull();
+  await finishManual(cycle({ outcomes: { work: { type: "ok", snapshot: {} as never } } }));
+  expect(mockPulling).toBe(false);
+  expect(screen.getByText(/Updated 1 account/)).toBeTruthy();
+});
+
+it("allows a force button and failed-subset retry while ordinary refreshes are pending", async () => {
+  mockPending = true;
+  await render(<OverviewScreen />);
+  await fireEvent.press(screen.getByRole("button", { name: "Refresh" }));
+  expect(mockMutate).toHaveBeenLastCalledWith({ force: true }, expect.any(Object));
+  await finishManual(cycle({ outcomes: {
+    work: { type: "failed", kind: "network", message: "offline" },
+  } }));
+  await fireEvent.press(screen.getByRole("button", { name: "Retry failed accounts only" }));
+  expect(mockMutate).toHaveBeenLastCalledWith(
+    { force: true, accountIds: ["work"] }, expect.any(Object),
+  );
 });
 
 it("renders shared Codex odds, subscription totals and the next renewal", async () => {

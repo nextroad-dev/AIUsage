@@ -103,6 +103,7 @@ export async function validateCredential(
     };
   try {
     const snapshot = await plugin.fetchUsage('validation', cred, ctx);
+    if (snapshot.status.type === 'authExpired') throw new AuthExpiredError();
     if (snapshot.status.type === 'unsupported') {
       return {
         ok: false,

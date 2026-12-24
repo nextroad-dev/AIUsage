@@ -13,7 +13,8 @@ const mockRepos = {
 };
 const mockGetEnabled = jest.fn();
 const mockRefresh = jest.fn();
-jest.mock("@/db", () => ({ getRepos: async () => mockRepos }));
+const mockGetRepos = jest.fn(async () => mockRepos);
+jest.mock("@/db", () => ({ getRepos: () => mockGetRepos() }));
 jest.mock("@/authkit", () => ({ credentialManager: {}, credentialStore: {} }));
 jest.mock("@/authkit/account-service", () => ({
   AccountService: jest.fn().mockImplementation(() => ({})),
@@ -119,5 +120,25 @@ describe("application service wiring", () => {
     } finally {
       (global as unknown as { __DEV__: boolean }).__DEV__ = original;
     }
+  });
+
+  it.each(['database', 'demo setup'])('retries service initialization after a failed %s', async (stage) => {
+    const failure = new Error('initialization temporarily unavailable');
+    await jest.isolateModulesAsync(async () => {
+      const demo = jest.requireMock('@/dev/mock-data');
+      if (stage === 'database') mockGetRepos.mockRejectedValueOnce(failure);
+      else demo.syncMockAccounts.mockRejectedValueOnce(failure);
+      const { getServices: initialize } = jest.requireActual<typeof import('@/data/services')>('@/data/services');
+      const first = initialize();
+      expect(initialize()).toBe(first);
+      await expect(first).rejects.toBe(failure);
+
+      const retry = initialize();
+      expect(retry).not.toBe(first);
+      expect(initialize()).toBe(retry);
+      const services = await retry;
+      expect(services.repos).toBe(mockRepos);
+      expect(await initialize()).toBe(services);
+    });
   });
 });

@@ -93,10 +93,33 @@ export function mostConstrained(meters: Meter[]): Meter | undefined {
   return best;
 }
 
-/** Alert de-duplication key: same meter, same reset cycle -> same key. */
+/**
+ * Alert cycle identity retains the reset timestamp, including historic key formats. Compare
+ * persisted identities with sameCycleKey: provider countdown estimates can drift between reads.
+ */
 export function cycleKey(accountId: string, m: Meter): string {
   const scope = m.scope.type === 'model' ? `:${m.scope.name}` : '';
   return `${accountId}:${m.id}${scope}:${m.resetsAt ?? 'none'}`;
+}
+
+/** Five minutes of provider clock/countdown drift must not re-send a fired cycle. */
+export const RESET_DRIFT_MS = 5 * 60_000;
+
+/**
+ * Compare actual reset instants instead of rounding into buckets: even a one-second drift can
+ * straddle a bucket boundary. Prefix/suffix keep accounts, models and spend caps independent.
+ * Matching the stored firing's timestamp also prevents repeated small shifts accumulating into
+ * an unbounded extension of a cycle. Old ISO-based keys need no data migration.
+ */
+export function sameCycleKey(a: string, b: string): boolean {
+  if (a === b) return true;
+  const pattern =
+    /^(.*:)(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))(:.*)?$/;
+  const left = pattern.exec(a);
+  const right = pattern.exec(b);
+  if (!left || !right || left[1] !== right[1] || left[3] !== right[3]) return false;
+  const delta = Math.abs(Date.parse(left[2]) - Date.parse(right[2]));
+  return Number.isFinite(delta) && delta <= RESET_DRIFT_MS;
 }
 
 const HOUR = 3_600_000;

@@ -1,7 +1,7 @@
 # Unsigned release .ipa for sideloading (no Apple Developer account needed to build).
 # The output must be signed on install, e.g. with Sideloadly or AltStore and a free Apple ID.
 # Run it from the Actions tab ("Run workflow"), or push a tag like v1.0.0.
-# `build` runs npm dependencies with a read-only token; only `release` can write to the repo.
+# `check` and `ipa` run npm dependencies with a read-only token; only `release` can write to the repo.
 # Actions are pinned to commit SHAs (the tag they were taken from is in the comment).
 name: iOS unsigned IPA
 
@@ -14,7 +14,31 @@ permissions:
   contents: read
 
 jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Validate release version
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: node scripts/check-version.mjs "$RELEASE_TAG"
+
+      - run: npm ci
+      - run: npm run check
+      - name: probe tests
+        run: npm test --prefix tools/probe
+
   ipa:
+    needs: check
     runs-on: macos-26
     timeout-minutes: 75
     steps:

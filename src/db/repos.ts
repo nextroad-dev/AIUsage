@@ -1,4 +1,5 @@
 import type { ManualAccountConfig, ManualState } from "@/core/manual";
+import { sameCycleKey } from "@/core/meter-utils";
 import type {
   AuthMethod,
   Meter,
@@ -13,6 +14,14 @@ const DAY = 86_400_000;
 // Stay below SQLite's legacy 999-variable limit, including on older installations.
 const READ_BATCH_SIZE = 400;
 export const RAW_RETENTION_MS = 90 * DAY;
+
+/** Repository operations may join an explicitly scoped outer transaction. */
+function atomic<T>(
+  db: SqlDriver,
+  fn: (tx: SqlDriver) => Promise<T>,
+): Promise<T> {
+  return db.inTransaction ? fn(db) : db.transaction(fn);
+}
 
 // ---------------- accounts ----------------
 
@@ -103,6 +112,13 @@ export class AccountRepo {
     ]);
   }
 
+  async setSortOrder(id: string, sortOrder: number): Promise<void> {
+    await this.db.run("UPDATE accounts SET sort_order = ? WHERE id = ?", [
+      sortOrder,
+      id,
+    ]);
+  }
+
   async setAuthMethod(id: string, method: AuthMethod): Promise<void> {
     await this.db.run("UPDATE accounts SET auth_method = ? WHERE id = ?", [
       method,
@@ -122,9 +138,9 @@ export class AccountRepo {
 
   /** Replaces the overview order with the given ids (0, 1, 2, ...) in one transaction. */
   async reorder(ids: string[]): Promise<void> {
-    await this.db.transaction(async () => {
+    await atomic(this.db, async (tx) => {
       for (let i = 0; i < ids.length; i++) {
-        await this.db.run("UPDATE accounts SET sort_order = ? WHERE id = ?", [
+        await tx.run("UPDATE accounts SET sort_order = ? WHERE id = ?", [
           i,
           ids[i],
         ]);
@@ -150,8 +166,8 @@ export class AccountRepo {
    * so old and new usage are never mixed.
    */
   async clearHistory(id: string): Promise<void> {
-    await this.db.transaction(async () => {
-      await this.db.run(
+    await atomic(this.db, async (tx) => {
+      await tx.run(
         `DELETE FROM alert_state
          WHERE rule_id != 'codex|global-reset'
            AND (
@@ -161,15 +177,15 @@ export class AccountRepo {
         [id, id, id],
       );
       for (const t of ["manual_state", "meter_samples", "snapshots"]) {
-        await this.db.run(`DELETE FROM ${t} WHERE account_id = ?`, [id]);
+        await tx.run(`DELETE FROM ${t} WHERE account_id = ?`, [id]);
       }
     });
   }
 
   /** Removes the account and everything derived from it. (Credentials live in the keychain; see AccountService.) */
   async remove(id: string): Promise<void> {
-    await this.db.transaction(async () => {
-      await this.db.run(
+    await atomic(this.db, async (tx) => {
+      await tx.run(
         `DELETE FROM alert_state
          WHERE rule_id != 'codex|global-reset'
            AND (
@@ -185,12 +201,10 @@ export class AccountRepo {
         "snapshots",
         "account_health",
       ]) {
-        await this.db.run(`DELETE FROM ${t} WHERE account_id = ?`, [id]);
+        await tx.run(`DELETE FROM ${t} WHERE account_id = ?`, [id]);
       }
-      await this.db.run("DELETE FROM settings WHERE key = ?", [
-        `favorite:${id}`,
-      ]);
-      await this.db.run("DELETE FROM accounts WHERE id = ?", [id]);
+      await tx.run("DELETE FROM settings WHERE key = ?", [`favorite:${id}`]);
+      await tx.run("DELETE FROM accounts WHERE id = ?", [id]);
     });
   }
 }
@@ -279,8 +293,8 @@ export class SnapshotRepo {
   async save(s: UsageSnapshot): Promise<void> {
     const at = Date.parse(s.fetchedAt);
     const [statusType, statusMsg] = statusToRow(s.status);
-    await this.db.transaction(async () => {
-      const ins = await this.db.run(
+    await atomic(this.db, async (tx) => {
+      const ins = await tx.run(
         "INSERT INTO snapshots (account_id, fetched_at, plan, renews_at, status_type, status_message) VALUES (?, ?, ?, ?, ?, ?)",
         [
           s.accountId,
@@ -293,7 +307,7 @@ export class SnapshotRepo {
       );
       for (const m of s.meters) {
         const p = sampleParts(m);
-        await this.db.run(
+        await tx.run(
           `INSERT INTO meter_samples
              (snapshot_id, account_id, fetched_at, meter_id, label, scope_model, kind, value, limit_value, unit, resets_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -476,8 +490,8 @@ export class SnapshotRepo {
     nowMs: number,
   ): Promise<{ samplesDeleted: number; snapshotsDeleted: number }> {
     const cut = nowMs - RAW_RETENTION_MS;
-    return this.db.transaction(async () => {
-      const s = await this.db.run(
+    return atomic(this.db, async (tx) => {
+      const s = await tx.run(
         `DELETE FROM meter_samples
           WHERE fetched_at < ?
             AND account_id NOT IN (
@@ -489,7 +503,7 @@ export class SnapshotRepo {
             )`,
         [cut, cut],
       );
-      const n = await this.db.run(
+      const n = await tx.run(
         `DELETE FROM snapshots
           WHERE fetched_at < ?
             AND account_id NOT IN (
@@ -613,9 +627,9 @@ export class AlertRepo {
   }
 
   async deleteRule(id: string): Promise<void> {
-    await this.db.transaction(async () => {
-      await this.db.run("DELETE FROM alert_state WHERE rule_id = ?", [id]);
-      await this.db.run("DELETE FROM alert_rules WHERE id = ?", [id]);
+    await atomic(this.db, async (tx) => {
+      await tx.run("DELETE FROM alert_state WHERE rule_id = ?", [id]);
+      await tx.run("DELETE FROM alert_rules WHERE id = ?", [id]);
     });
   }
 
@@ -633,20 +647,26 @@ export class AlertRepo {
   }
 
   async hasFired(ruleId: string, cycleKey: string): Promise<boolean> {
-    return (
-      (await this.db.first(
-        "SELECT 1 AS x FROM alert_state WHERE rule_id = ? AND cycle_key = ?",
-        [ruleId, cycleKey],
-      )) !== null
+    const rows = await this.db.all<{ cycle_key: string }>(
+      "SELECT cycle_key FROM alert_state WHERE rule_id = ?",
+      [ruleId],
     );
+    return rows.some((row) => sameCycleKey(row.cycle_key, cycleKey));
   }
 
-  /** Forgets one firing record so the same cycle can alert again after usage drops below threshold. */
+  /** Forgets matching reset identities, including provider timestamp drift. */
   async clearFired(ruleId: string, cycleKey: string): Promise<void> {
-    await this.db.run(
-      "DELETE FROM alert_state WHERE rule_id = ? AND cycle_key = ?",
-      [ruleId, cycleKey],
+    const rows = await this.db.all<{ cycle_key: string }>(
+      "SELECT cycle_key FROM alert_state WHERE rule_id = ?",
+      [ruleId],
     );
+    for (const row of rows) {
+      if (!sameCycleKey(row.cycle_key, cycleKey)) continue;
+      await this.db.run(
+        "DELETE FROM alert_state WHERE rule_id = ? AND cycle_key = ?",
+        [ruleId, row.cycle_key],
+      );
+    }
   }
 
   /** Cycles older than the cutoff can never match again. */
@@ -822,9 +842,14 @@ export class SettingsRepo {
   async setJson(key: string, value: unknown): Promise<void> {
     await this.set(key, JSON.stringify(value));
   }
+
+  async clearFavorites(): Promise<void> {
+    await this.db.run("DELETE FROM settings WHERE key LIKE 'favorite:%'");
+  }
 }
 
 export interface Repos {
+  transaction<T>(fn: (repos: Repos) => Promise<T>): Promise<T>;
   accounts: AccountRepo;
   snapshots: SnapshotRepo;
   manual: ManualStateRepo;
@@ -835,6 +860,7 @@ export interface Repos {
 
 export function createRepos(db: SqlDriver): Repos {
   return {
+    transaction: (fn) => db.transaction((tx) => fn(createRepos(tx))),
     accounts: new AccountRepo(db),
     snapshots: new SnapshotRepo(db),
     manual: new ManualStateRepo(db),

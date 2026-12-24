@@ -269,7 +269,7 @@ describe('Codex credentials and refresh', () => {
 
   it('treats a rejected refresh token as an expired login but a server error as transient', async () => {
     const bad = harness({
-      [`${ISS}/oauth/token`]: [{ status: 400, json: { error: 'refresh_token_reused' } }],
+      [`${ISS}/oauth/token`]: [{ status: 400, json: { error: 'invalid_grant' } }],
     });
     await expect(
       refreshCodexCredential({ type: 'oauth', accessToken: 'a', refreshToken: 'r' }, bad.deps),
@@ -389,9 +389,9 @@ describe('Codex refresh deadline', () => {
 
   it.each([
     ['success', 200, tokens, undefined],
-    ['rejected grant 400', 400, '', 'AuthExpiredError'],
-    ['rejected grant 401', 401, '', 'AuthExpiredError'],
-    ['rejected grant 403', 403, '', 'AuthExpiredError'],
+    ['rejected grant 400', 400, '{"error":"invalid_grant"}', 'AuthExpiredError'],
+    ['unexplained 401', 401, '', 'HttpError'],
+    ['unexplained 403', 403, '', 'HttpError'],
     ['rate limit', 429, '', 'RateLimitedError'],
     ['server error', 503, '', 'HttpError'],
     ['malformed JSON', 200, '{private-body', 'HttpError'],

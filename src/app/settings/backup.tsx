@@ -36,7 +36,7 @@ function backupErrorMessage(
   if (e instanceof BackupError) {
     switch (e.code) {
       case "weak-password":
-        return t("Use a password with at least 6 characters.");
+        return t("Use a password with at least 10 characters.");
       case "wrong-password":
         return t("Wrong password, or the backup was modified.");
       case "unsupported-version":
@@ -81,7 +81,7 @@ export default function BackupSettingsScreen() {
     if (!services || exporting) return;
     setExportError(undefined);
     if (exportPassword.length < MIN_PASSWORD_LENGTH) {
-      setExportError(t("Use a password with at least 6 characters."));
+      setExportError(t("Use a password with at least 10 characters."));
       haptics.error();
       return;
     }
@@ -288,7 +288,7 @@ export default function BackupSettingsScreen() {
               setExportPassword(v);
               setExportError(undefined);
             }}
-            placeholder={t("At least 6 characters")}
+            placeholder={t("At least 10 characters")}
             secureTextEntry
             textContentType="newPassword"
             editable={!exporting}

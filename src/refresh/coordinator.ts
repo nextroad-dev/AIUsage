@@ -55,11 +55,18 @@ const DAY = 86_400_000;
 const PRUNE_EVERY_MS = DAY;
 const ALERT_STATE_KEEP_MS = 180 * DAY;
 
-let running: Promise<CycleResult> | undefined;
+type CycleOptions = { force?: boolean; budgetMs?: number; accountIds?: string[] };
+type PendingCycle = {
+  options: CycleOptions;
+  work: Promise<CycleResult>;
+  result: Promise<CycleResult>;
+};
+
+let pendingCycles: PendingCycle[] = [];
 
 /** Test hook: forget an in-flight cycle. */
 export function resetCoordinatorForTests(): void {
-  running = undefined;
+  pendingCycles = [];
   completionListeners.clear();
 }
 
@@ -134,17 +141,33 @@ export async function runAccountRefreshCycle(
  * One full cycle: refresh every account, evaluate alert rules against the fresh data, send due
  * notifications, then housekeeping (daily retention prune). Used by the foreground (app open,
  * pull to refresh) and the background task. Only one cycle runs at a time; callers arriving
- * while one is in flight share its result. `budgetMs` bounds how long the caller waits (iOS gives
+ * share a result only when that cycle covers their force flag and account selection. Other
+ * requests queue behind the real work, including after a caller's budget expires.
+ * `budgetMs` bounds how long the caller waits (iOS gives
  * background tasks well under a minute). Unexpected failures reject; they are never reported
  * as a successful cycle with no outcomes.
  */
 export function runRefreshCycle(
   deps: CycleDeps,
-  opts: { force?: boolean; budgetMs?: number; accountIds?: string[] } = {},
+  opts: CycleOptions = {},
 ): Promise<CycleResult> {
-  if (running) return running;
+  const shared = pendingCycles.find(
+    ({ options }) =>
+      (!opts.force || options.force) &&
+      (options.accountIds === undefined ||
+        (opts.accountIds !== undefined &&
+          opts.accountIds.every((id) => options.accountIds!.includes(id)))),
+  );
+  if (shared) return shared.result;
+  // Copy the caller's selection so subsequent mutation cannot change queued work.
+  const options = { ...opts, accountIds: opts.accountIds?.slice() };
+  const previous = pendingCycles[pendingCycles.length - 1];
   const budget = opts.budgetMs ?? 25_000;
-  const work = doCycle(deps, opts).then((r) => ({ ...r, timedOut: false }));
+  const execute = () => doCycle(deps, options);
+  const work = (previous ? previous.work.then(execute, execute) : execute()).then((r) => ({
+    ...r,
+    timedOut: false,
+  }));
   let timedOut = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<CycleResult>((resolve) => {
@@ -156,16 +179,17 @@ export function runRefreshCycle(
   const p: Promise<CycleResult> = Promise.race([work, timeout]).finally(() => {
     clearTimeout(timer);
   });
-  running = p;
+  const cycle: PendingCycle = { options, work, result: p };
+  pendingCycles.push(cycle);
   // The slot is released when the real work ends, not when the budget expires, so a slow cycle
   // is never overlapped by a second one.
   work.then(
     (result) => {
-      if (running === p) running = undefined;
+      pendingCycles = pendingCycles.filter((pending) => pending !== cycle);
       if (timedOut) publishLateCompletion({ type: 'completed', result });
     },
     () => {
-      if (running === p) running = undefined;
+      pendingCycles = pendingCycles.filter((pending) => pending !== cycle);
       if (timedOut) publishLateCompletion({ type: 'failed' });
     },
   );

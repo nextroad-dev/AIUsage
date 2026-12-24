@@ -20,9 +20,23 @@ export function memoryKv(): KeyValueStore & { dump(): Record<string, string> } {
 /**
  * Keychain items historically fail above ~2048 bytes, and OAuth tokens or cookie bundles can
  * exceed that. Values are split into chunks of at most CHUNK_CHARS characters (<= 3 bytes each in
- * UTF-8 => under 1.8 KB) under `<key>.<n>`, plus a `<key>.meta` entry written last.
+ * UTF-8 => under 1.8 KB). New values use a separate generation and become visible with one
+ * atomic `<key>.meta` pointer write. A journal keeps interrupted writes/cleanup discoverable.
  */
 export const CHUNK_CHARS = 600;
+
+type ChunkMeta = { n: number; generation?: 1 | 2 };
+type PendingWrite = [ChunkMeta, ChunkMeta | null];
+const queues = new WeakMap<KeyValueStore, Map<string, Promise<unknown>>>();
+
+function chunkMeta(value: unknown): ChunkMeta | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const { n, generation } = value as Partial<ChunkMeta>;
+  if (!Number.isSafeInteger(n) || n! < 0) return null;
+  if (generation !== undefined && generation !== 1 && generation !== 2)
+    return null;
+  return { n: n!, generation };
+}
 
 export class ChunkedStore implements KeyValueStore {
   constructor(
@@ -30,50 +44,123 @@ export class ChunkedStore implements KeyValueStore {
     private chunkChars = CHUNK_CHARS,
   ) {}
 
-  async set(key: string, value: string): Promise<void> {
-    const chunks: string[] = [];
-    for (let i = 0; i < value.length; i += this.chunkChars)
-      chunks.push(value.slice(i, i + this.chunkChars));
-    if (chunks.length === 0) chunks.push('');
-    const previous = await this.readMeta(key);
-    for (let i = 0; i < chunks.length; i++) await this.kv.set(`${key}.${i}`, chunks[i]);
-    await this.kv.set(`${key}.meta`, JSON.stringify({ n: chunks.length }));
-    // highest first, so chunks left by an interrupted shrink always start right after the last
-    // live one, where delete() looks for them
-    for (let i = (previous ?? 0) - 1; i >= chunks.length; i--) await this.kv.delete(`${key}.${i}`);
+  set(key: string, value: string): Promise<void> {
+    return this.exclusive(key, async () => {
+      const previous = await this.readMeta(key);
+      await this.recover(key, previous);
+      const chunks: string[] = [];
+      for (let i = 0; i < value.length; i += this.chunkChars)
+        chunks.push(value.slice(i, i + this.chunkChars));
+      if (chunks.length === 0) chunks.push('');
+      const next: ChunkMeta = {
+        n: chunks.length,
+        generation: previous?.generation === 1 ? 2 : 1,
+      };
+      await this.kv.set(`${key}.pending`, JSON.stringify([next, previous]));
+      for (let i = 0; i < chunks.length; i++)
+        await this.kv.set(this.chunkKey(key, next, i), chunks[i]);
+      await this.kv.set(`${key}.meta`, JSON.stringify(next));
+      // Once the pointer commits, cleanup failure must not report the committed save as failed.
+      // The journal remains so the next mutation can finish cleanup, including after a restart.
+      await this.recover(key, next).catch(() => {});
+    });
   }
 
-  async get(key: string): Promise<string | null> {
-    const n = await this.readMeta(key);
-    if (n === null) return null;
-    let out = '';
-    for (let i = 0; i < n; i++) {
-      const part = await this.kv.get(`${key}.${i}`);
-      if (part === null) return null; // torn write: treat as missing rather than return garbage
-      out += part;
-    }
-    return out;
+  get(key: string): Promise<string | null> {
+    return this.exclusive(key, async () => {
+      const meta = await this.readMeta(key);
+      if (meta === null) return null;
+      let out = '';
+      for (let i = 0; i < meta.n; i++) {
+        const part = await this.kv.get(this.chunkKey(key, meta, i));
+        if (part === null) return null;
+        out += part;
+      }
+      return out;
+    });
   }
 
   /**
-   * Chunks first and the meta entry last: an interrupted delete keeps the meta, so a retry still
-   * finds every chunk. Chunks past the meta count (an interrupted shrink, or a first write that
-   * never reached its meta) are swept too.
+   * Keep metadata until cleanup finishes, so an interrupted delete can be retried. Legacy
+   * chunks past their count (an interrupted old-format shrink/first write) are swept too.
    */
-  async delete(key: string): Promise<void> {
-    const n = (await this.readMeta(key)) ?? 0;
-    for (let i = n; (await this.kv.get(`${key}.${i}`)) !== null; i++)
-      await this.kv.delete(`${key}.${i}`);
-    for (let i = 0; i < n; i++) await this.kv.delete(`${key}.${i}`);
-    await this.kv.delete(`${key}.meta`);
+  delete(key: string): Promise<void> {
+    return this.exclusive(key, async () => {
+      const meta = await this.readMeta(key);
+      await this.recover(key, meta);
+      await this.removeChunks(key, meta ?? { n: 0 });
+      // Old-format abandoned writes may coexist with a new-format value.
+      if (meta?.generation !== undefined)
+        await this.removeChunks(key, { n: 0 });
+      await this.kv.delete(`${key}.meta`);
+    });
   }
 
-  private async readMeta(key: string): Promise<number | null> {
+  private chunkKey(key: string, meta: ChunkMeta, i: number): string {
+    return meta.generation === undefined
+      ? `${key}.${i}`
+      : `${key}.g${meta.generation}.${i}`;
+  }
+
+  private async removeChunks(key: string, meta: ChunkMeta): Promise<void> {
+    for (
+      let i = meta.n;
+      (await this.kv.get(this.chunkKey(key, meta, i))) !== null;
+      i++
+    )
+      await this.kv.delete(this.chunkKey(key, meta, i));
+    for (let i = 0; i < meta.n; i++)
+      await this.kv.delete(this.chunkKey(key, meta, i));
+  }
+
+  private async recover(key: string, current: ChunkMeta | null): Promise<void> {
+    const raw = await this.kv.get(`${key}.pending`);
+    if (raw === null) return;
+    let pending: PendingWrite;
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      if (!Array.isArray(parsed) || parsed.length !== 2)
+        throw new Error('invalid journal');
+      const next = chunkMeta(parsed[0]);
+      const previous = chunkMeta(parsed[1]);
+      if (
+        next === null ||
+        next.generation === undefined ||
+        (parsed[1] !== null && previous === null)
+      )
+        throw new Error('invalid journal');
+      pending = [next, previous];
+    } catch {
+      throw new Error('invalid credential journal');
+    }
+    for (const meta of pending) {
+      if (
+        meta !== null &&
+        (current === null || meta.generation !== current.generation)
+      )
+        await this.removeChunks(key, meta);
+    }
+    await this.kv.delete(`${key}.pending`);
+  }
+
+  private exclusive<T>(key: string, fn: () => Promise<T>): Promise<T> {
+    let queue = queues.get(this.kv);
+    if (queue === undefined) queues.set(this.kv, (queue = new Map()));
+    const previous = queue.get(key) ?? Promise.resolve();
+    const work = previous.then(fn, fn);
+    const settled = work.catch(() => {});
+    queue.set(key, settled);
+    void settled.then(() => {
+      if (queue.get(key) === settled) queue.delete(key);
+    });
+    return work;
+  }
+
+  private async readMeta(key: string): Promise<ChunkMeta | null> {
     const raw = await this.kv.get(`${key}.meta`);
     if (raw === null) return null;
     try {
-      const n = (JSON.parse(raw) as { n?: unknown }).n;
-      return typeof n === 'number' && n >= 0 ? n : null;
+      return chunkMeta(JSON.parse(raw));
     } catch {
       return null;
     }

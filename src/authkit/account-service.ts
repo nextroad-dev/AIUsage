@@ -13,17 +13,19 @@ export class AccountService {
 
   /** Credential first, so a failure never leaves an account row without its secret. An existing account is never overwritten. */
   async add(account: Omit<Account, 'sortOrder'>, cred?: Credential): Promise<void> {
-    if (await this.repos.accounts.get(account.id))
-      throw new Error(`account ${account.id} already exists`);
-    if (account.manual || !supportsCredential(account.providerId, account.authMethod, cred))
-      throw new Error('Only supported OAuth or API-key accounts can be added.');
-    if (cred) await this.creds.save(account.id, cred);
-    try {
-      await this.repos.accounts.create(account);
-    } catch (e) {
-      if (cred) await this.creds.remove(account.id);
-      throw e;
-    }
+    await withAccountLock(account.id, async () => {
+      if (await this.repos.accounts.get(account.id))
+        throw new Error(`account ${account.id} already exists`);
+      if (account.manual || !supportsCredential(account.providerId, account.authMethod, cred))
+        throw new Error('Only supported OAuth or API-key accounts can be added.');
+      if (cred) await this.creds.save(account.id, cred);
+      try {
+        await this.repos.accounts.create(account);
+      } catch (e) {
+        if (cred) await this.creds.remove(account.id);
+        throw e;
+      }
+    });
   }
 
   async replaceCredential(
